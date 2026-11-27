@@ -15,6 +15,7 @@ import 'package:xtremobile/core/theme/app_theme.dart';
 import 'package:xtremobile/core/utils/category_sort.dart';
 import 'package:xtremobile/core/utils/form_factor.dart';
 import 'package:xtremobile/core/utils/group_label.dart';
+import 'package:xtremobile/features/iptv/screens/northlive_screen.dart';
 import 'package:xtremobile/features/iptv/screens/lite_player_screen.dart';
 import 'package:xtremobile/features/iptv/screens/native_player_screen.dart';
 import 'package:xtremobile/features/iptv/widgets/channel_preview.dart';
@@ -415,6 +416,12 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
                       busy: _isRefreshing,
                       onPressed: _refreshChannels,
                     ),
+                    const SizedBox(width: 12),
+                    _TvIconButton(
+                      icon: Icons.satellite_alt_rounded,
+                      label: 'NorthLive',
+                      onPressed: _openNorthlive,
+                    ),
                     const Spacer(),
                     const RemoteHint(
                       before: 'Maintenir',
@@ -672,6 +679,24 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
     );
   }
 
+  Widget _northliveButton() => IconButton(
+        tooltip: 'NorthLive',
+        onPressed: _openNorthlive,
+        icon: const Icon(
+          Icons.satellite_alt_rounded,
+          color: AppColors.textSecondary,
+        ),
+      );
+
+  void _openNorthlive() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => NorthliveScreen(playlist: widget.playlist),
+      ),
+    );
+  }
+
   Widget _refreshButton() => IconButton(
         tooltip: 'Actualiser les chaînes',
         onPressed: _isRefreshing ? null : _refreshChannels,
@@ -693,7 +718,10 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
         controller: _scrollController,
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          _largeTitleBar('Direct', actions: [_refreshButton()]),
+          _largeTitleBar(
+            'Direct',
+            actions: [_northliveButton(), _refreshButton()],
+          ),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
             sliver: SliverToBoxAdapter(
@@ -947,6 +975,7 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
                                 style: AppTheme.display(fontSize: 32),
                               ),
                             ),
+                            _northliveButton(),
                             _refreshButton(),
                           ],
                         ),
@@ -1236,11 +1265,15 @@ class _TvIconButton extends StatelessWidget {
     required this.icon,
     required this.onPressed,
     this.busy = false,
+    this.label,
   });
 
   final IconData icon;
   final VoidCallback onPressed;
   final bool busy;
+
+  /// Shown after the icon: the button becomes a pill.
+  final String? label;
 
   @override
   Widget build(BuildContext context) {
@@ -1254,19 +1287,45 @@ class _TvIconButton extends StatelessWidget {
           final lit = TVFocusable.isFocused(context);
           return AnimatedContainer(
             duration: AppTheme.durationFocus,
-            width: 40,
+            width: label == null ? 40 : null,
             height: 40,
+            padding: label == null
+                ? null
+                : const EdgeInsets.symmetric(horizontal: 16),
             decoration: AppDecorations.tvCard(lit: lit, radius: 20),
-            child: busy
-                ? const Padding(
-                    padding: EdgeInsets.all(10),
-                    child: CircularProgressIndicator(strokeWidth: 2),
+            child: label != null
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        icon,
+                        size: 20,
+                        color:
+                            lit ? AppColors.onFocus : AppColors.textSecondary,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        label!,
+                        style: AppTheme.body(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color:
+                              lit ? AppColors.onFocus : AppColors.textPrimary,
+                        ),
+                      ),
+                    ],
                   )
-                : Icon(
-                    icon,
-                    size: 22,
-                    color: lit ? AppColors.onFocus : AppColors.textSecondary,
-                  ),
+                : busy
+                    ? const Padding(
+                        padding: EdgeInsets.all(10),
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(
+                        icon,
+                        size: 22,
+                        color:
+                            lit ? AppColors.onFocus : AppColors.textSecondary,
+                      ),
           );
         },
       ),
