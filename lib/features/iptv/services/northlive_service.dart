@@ -9,13 +9,14 @@ import 'package:xtremobile/core/models/iptv_models.dart' as model;
 
 /// NorthLive channels, fetched by the app itself (no server to install).
 ///
-/// - Catalogue: webflix.life (`/api/tv`), kept a day on the device.
+/// - Catalogue: the French channels of webflix.life (`/api/tv`), kept a day
+///   on the device.
 /// - Playing: the app asks webflix for the channel's player page, then
 ///   northlive.lol for a tokened address (valid about an hour); the player
 ///   asks again every 27 minutes.
 /// - Dead streams: [NorthliveHealthNotifier] tries the channels in the
-///   background, a few at a time, and remembers the result; dead channels
-///   are hidden.
+///   background, a few at a time, and remembers the result. Only channels
+///   found alive are shown.
 
 /// Stream ids of NorthLive channels start with this prefix (`northlive:slug`):
 /// they have no Xtream EPG.
@@ -176,8 +177,11 @@ class NorthliveClient {
     Map<String, String>? headers,
     bool urgent = false,
   }) =>
-      _send(() => _dio.get<String>(url, options: Options(headers: headers)),
-          urgent);
+      _send(
+        () => _dio.get<String>(url, options: Options(headers: headers)),
+        // Only northlive.lol limits its rate.
+        urgent || !(Uri.tryParse(url)?.host.endsWith('northlive.lol') ?? false),
+      );
 
   Future<Response<String>?> _send(
     Future<Response<String>> Function() call,
@@ -212,23 +216,25 @@ class NorthliveClient {
     }
   }
 
-  /// Every channel of webflix.life, page after page.
+  /// The French channels of webflix.life, page after page.
   Future<List<NorthliveChannel>> catalog() async {
     const page = 120;
     final out = <String, NorthliveChannel>{};
     var offset = 0;
     while (true) {
-      final d = _json(await _get(
-        '$_webflix/api/tv?limit=$page&offset=$offset',
-        headers: {'Referer': '$_webflix/tv', 'Accept': 'application/json'},
-        urgent: true,
-      ));
+      final d = _json(
+        await _get(
+          '$_webflix/api/tv?limit=$page&offset=$offset',
+          headers: {'Referer': '$_webflix/tv', 'Accept': 'application/json'},
+          urgent: true,
+        ),
+      );
       if (d == null) throw Exception('Catalogue webflix injoignable');
       final list = (d['channels'] as List?) ?? const [];
       for (final c in list) {
         if (c is Map<String, dynamic>) {
           final ch = NorthliveChannel.fromJson(c);
-          if (ch.id.isNotEmpty) out[ch.id] = ch;
+          if (ch.id.isNotEmpty && ch.country == 'France') out[ch.id] = ch;
         }
       }
       final total = (d['total'] as num?)?.toInt() ?? out.length;
@@ -246,12 +252,14 @@ class NorthliveClient {
         DateTime.now().difference(cached.at) < const Duration(minutes: 10)) {
       return cached;
     }
-    final d = _json(await _get(
-      '$_webflix/api/tv/northlive-player?slug=${Uri.encodeQueryComponent(slug)}'
-      '&format=json',
-      headers: {'Referer': '$_webflix/tv', 'Accept': 'application/json'},
-      urgent: urgent,
-    ));
+    final d = _json(
+      await _get(
+        '$_webflix/api/tv/northlive-player?slug=${Uri.encodeQueryComponent(slug)}'
+        '&format=json',
+        headers: {'Referer': '$_webflix/tv', 'Accept': 'application/json'},
+        urgent: urgent,
+      ),
+    );
     final playerUrl = d?['playerUrl']?.toString() ?? '';
     if (playerUrl.isEmpty) return null;
     final html = await _get(
@@ -264,13 +272,17 @@ class NorthliveClient {
     }
     final text = html.data!;
     final apiKey = RegExp(r'api_key=([^&]+)').firstMatch(playerUrl)?.group(1);
-    final playToken =
-        RegExp(r'PLAY_TOKEN\s*=\s*"([^"]+)"').firstMatch(text)?.group(1);
-    final primary =
-        RegExp(r'PRIMARY_SLUG\s*=\s*"([^"]+)"').firstMatch(text)?.group(1);
+    final playToken = RegExp(
+      r'PLAY_TOKEN\s*=\s*"([^"]+)"',
+    ).firstMatch(text)?.group(1);
+    final primary = RegExp(
+      r'PRIMARY_SLUG\s*=\s*"([^"]+)"',
+    ).firstMatch(text)?.group(1);
     final servers = <String>[];
-    final m =
-        RegExp(r'VARIANTS\s*=\s*(\[.*?\])\s*;', dotAll: true).firstMatch(text);
+    final m = RegExp(
+      r'VARIANTS\s*=\s*(\[.*?\])\s*;',
+      dotAll: true,
+    ).firstMatch(text);
     if (m != null) {
       try {
         for (final v in jsonDecode(m.group(1)!) as List) {
@@ -284,59 +296,115 @@ class NorthliveClient {
     return _pages[slug] = _PlayerPage(apiKey, playToken, servers);
   }
 
-  Future<String?> _playUrl(_PlayerPage page, String server,
-      {bool urgent = false}) async {
+  Future<String?> _playUrl(
+    _PlayerPage page,
+    String server, {
+    bool urgent = false,
+  }) async {
     final key = page.apiKey;
-    final d = _json(await _send(
-      () => _dio.post<String>(
-        '$_north/api/v1/index.php?route=play_url',
-        data: jsonEncode({
-          'slug': server,
-          if (key != null) 'api_key': key,
-          if (page.playToken != null) 'play_token': page.playToken,
-        }),
-        options: Options(
-          contentType: 'application/json',
-          headers: {
-            'Referer': '$_north/',
-            'Origin': _north,
-            if (key != null) 'Authorization': 'Bearer $key',
-          },
+    final d = _json(
+      await _send(
+        () => _dio.post<String>(
+          '$_north/api/v1/index.php?route=play_url',
+          data: jsonEncode({
+            'slug': server,
+            if (key != null) 'api_key': key,
+            if (page.playToken != null) 'play_token': page.playToken,
+          }),
+          options: Options(
+            contentType: 'application/json',
+            headers: {
+              'Referer': '$_north/',
+              'Origin': _north,
+              if (key != null) 'Authorization': 'Bearer $key',
+            },
+          ),
         ),
+        urgent,
       ),
-      urgent,
-    ));
+    );
     if (d == null || d['success'] != true) return null;
     return _fixPt(d['url']?.toString() ?? '');
   }
 
-  /// True when [url] serves a non-empty HLS playlist.
-  Future<bool> probe(String url, {bool urgent = false}) async {
+  /// Media playlist behind [url] (the first variant of a master playlist):
+  /// its address and text, or null when it does not answer.
+  Future<(String, String)?> _media(String url, {bool urgent = false}) async {
     final r = await _get(url, headers: {'Referer': '$_north/'}, urgent: urgent);
     final text = r?.statusCode == 200 ? (r!.data ?? '').trimLeft() : '';
-    return text.startsWith('#EXTM3U') &&
-        (text.contains('#EXTINF') || text.contains('#EXT-X-STREAM-INF'));
+    if (!text.startsWith('#EXTM3U')) return null;
+    if (!text.contains('#EXT-X-STREAM-INF')) return (url, text);
+    final variant = text.split('\n').map((l) => l.trim()).firstWhere(
+          (l) => l.isNotEmpty && !l.startsWith('#'),
+          orElse: () => '',
+        );
+    if (variant.isEmpty) return null;
+    final vUrl = r!.realUri.resolve(variant).toString();
+    final v =
+        await _get(vUrl, headers: {'Referer': '$_north/'}, urgent: urgent);
+    final vt = v?.statusCode == 200 ? (v!.data ?? '').trimLeft() : '';
+    return vt.startsWith('#EXTM3U') ? (vUrl, vt) : null;
+  }
+
+  static int? _sequence(String playlist) => int.tryParse(
+        RegExp(r'#EXT-X-MEDIA-SEQUENCE:(\d+)').firstMatch(playlist)?.group(1) ??
+            '',
+      );
+
+  /// A live playlist with segments. Closed playlists (`#EXT-X-ENDLIST`, VOD)
+  /// are short videos that the player would replay in a loop.
+  static bool _isLive(String playlist) =>
+      playlist.contains('#EXTINF') &&
+      !playlist.contains('#EXT-X-ENDLIST') &&
+      !playlist.contains('PLAYLIST-TYPE:VOD');
+
+  /// True when [url] serves a live HLS stream. With [stable], the playlist is
+  /// read again 6 s later: it must still answer, stay live, and its segment
+  /// numbers must not go back (a relay that restarts makes the player replay
+  /// what it already showed).
+  Future<bool> probe(
+    String url, {
+    bool urgent = false,
+    bool stable = false,
+  }) async {
+    final first = await _media(url, urgent: urgent);
+    if (first == null || !_isLive(first.$2)) return false;
+    if (!stable) return true;
+    await Future<void>.delayed(const Duration(seconds: 6));
+    final again = await _get(
+      first.$1,
+      headers: {'Referer': '$_north/'},
+      urgent: urgent,
+    );
+    final text = again?.statusCode == 200 ? (again!.data ?? '') : '';
+    if (!_isLive(text)) return false;
+    final before = _sequence(first.$2);
+    final after = _sequence(text);
+    return before == null || after == null || after >= before;
   }
 
   /// A working address for [slug]: [preferred] server first, then the
   /// others starting at [skip]. Null when no server serves the stream.
+  /// [stable]: see [probe] (background checks; playing skips the wait).
   Future<NorthlivePlay?> resolve(
     String slug, {
     String? preferred,
     int skip = 0,
     bool urgent = false,
+    bool stable = false,
   }) async {
     final page = await _playerPage(slug, urgent: urgent);
     if (page == null) return null;
     final order = [...page.servers];
-    if (preferred != null && order.remove(preferred))
+    if (preferred != null && order.remove(preferred)) {
       order.insert(0, preferred);
+    }
     final n = order.length;
     for (var i = 0; i < n; i++) {
       final server = order[(skip + i) % n];
       final url = await _playUrl(page, server, urgent: urgent);
       if (url == null || url.isEmpty) continue;
-      if (!await probe(url, urgent: urgent)) continue;
+      if (!await probe(url, urgent: urgent, stable: stable)) continue;
       return NorthlivePlay(url: url, server: server, expiresAt: _expiry(url));
     }
     return null;
@@ -358,8 +426,10 @@ class NorthliveClient {
     final ends = <int>[];
     String decode(String s) {
       try {
-        return utf8.decode(base64Url.decode(base64Url.normalize(s)),
-            allowMalformed: true);
+        return utf8.decode(
+          base64Url.decode(base64Url.normalize(s)),
+          allowMalformed: true,
+        );
       } catch (_) {
         return '';
       }
@@ -428,8 +498,10 @@ class NorthliveCatalogNotifier extends AsyncNotifier<NorthliveCatalog> {
 
   Future<NorthliveCatalog> _fetch() async {
     final channels = await NorthliveClient.instance.catalog();
-    final catalog =
-        NorthliveCatalog(channels: channels, fetchedAt: DateTime.now());
+    final catalog = NorthliveCatalog(
+      channels: channels,
+      fetchedAt: DateTime.now(),
+    );
     final box = await _box();
     await box.put(
       'catalog',
@@ -491,12 +563,14 @@ class NorthliveHealth {
 }
 
 /// Remembers which channels play, and checks the others in the background
-/// while the NorthLive screen is open (2 at a time, the group being viewed
-/// first). A channel that fails is hidden; it comes back once it plays again.
+/// while the NorthLive screen is open (6 at a time). Only channels found
+/// alive are shown; one that fails (check, preview or player) is hidden
+/// until a later check finds it alive again.
 class NorthliveHealthNotifier extends Notifier<Map<String, NorthliveHealth>> {
-  static const _workers = 2;
+  static const _workers = 6;
 
   final _queue = <NorthliveChannel>[];
+  late Future<void> _loaded;
   var _running = 0;
   var _paused = false;
   var _active = false;
@@ -504,13 +578,13 @@ class NorthliveHealthNotifier extends Notifier<Map<String, NorthliveHealth>> {
   @override
   Map<String, NorthliveHealth> build() {
     ref.onDispose(stop);
-    _load();
+    _loaded = _load();
     return const {};
   }
 
   Future<void> _load() async {
     final box = await _box();
-    final raw = box.get('health');
+    final raw = box.get('health2');
     if (raw is! String) return;
     try {
       final d = jsonDecode(raw) as Map<String, dynamic>;
@@ -533,7 +607,7 @@ class NorthliveHealthNotifier extends Notifier<Map<String, NorthliveHealth>> {
     _saveTimer = Timer(const Duration(seconds: 3), () async {
       final box = await _box();
       await box.put(
-        'health',
+        'health2',
         jsonEncode({
           for (final e in state.entries)
             e.key: {
@@ -546,8 +620,8 @@ class NorthliveHealthNotifier extends Notifier<Map<String, NorthliveHealth>> {
     });
   }
 
-  /// Hidden: the last check found no working server.
-  bool isDead(String streamId) => state[streamId]?.alive == false;
+  /// Shown: the last check found a working server.
+  bool isAlive(String streamId) => state[streamId]?.alive == true;
 
   String? serverOf(String streamId) => state[streamId]?.server;
 
@@ -564,11 +638,14 @@ class NorthliveHealthNotifier extends Notifier<Map<String, NorthliveHealth>> {
   }
 
   /// Check every channel not checked recently, [first] ones before the rest.
-  void check(
+  Future<void> check(
     List<NorthliveChannel> all, {
     List<NorthliveChannel> first = const [],
-  }) {
+  }) async {
     _active = true;
+    // The device's results first, so only stale channels are checked again.
+    await _loaded;
+    if (!_active) return;
     final seen = <String>{};
     _queue
       ..clear()
@@ -596,7 +673,7 @@ class NorthliveHealthNotifier extends Notifier<Map<String, NorthliveHealth>> {
       final c = _queue.removeAt(0);
       _running++;
       NorthliveClient.instance
-          .resolve(c.slug, preferred: serverOf(c.streamId))
+          .resolve(c.slug, preferred: serverOf(c.streamId), stable: true)
           .then((play) => record(c.streamId, play))
           .catchError((Object e) => debugPrint('NorthLive: check $e'))
           .whenComplete(() {

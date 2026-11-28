@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:xtremobile/features/iptv/services/northlive_service.dart';
 import 'package:xtremobile/core/models/iptv_models.dart' as model;
 import 'package:xtremobile/core/models/playlist_config.dart';
 import 'package:xtremobile/core/theme/app_colors.dart';
@@ -115,9 +116,30 @@ class ChannelPreviewState extends ConsumerState<ChannelPreview>
     if (!mounted || !_shouldPlay) return;
     final streamId = widget.channel.streamId;
     try {
-      final service = await ref.read(
-        mobileXtreamServiceProvider(widget.playlist).future,
-      );
+      final northlive = isNorthliveId(streamId);
+      String url;
+      var headers = const {'User-Agent': 'XtremFlow/1.0'};
+      if (northlive) {
+        // A tokened address first (0.5-1.5 s); a channel without one is
+        // marked dead by play() and leaves the list.
+        final play = await ref
+            .read(northliveCatalogProvider.notifier)
+            .play(streamId);
+        if (!mounted || !_shouldPlay || streamId != widget.channel.streamId) {
+          return;
+        }
+        if (play == null) throw Exception('NorthLive: no live server');
+        url = play.url;
+        headers = const {
+          'User-Agent': northliveUserAgent,
+          'Referer': 'https://northlive.lol/',
+        };
+      } else {
+        final service = await ref.read(
+          mobileXtreamServiceProvider(widget.playlist).future,
+        );
+        url = service.getLiveStreamUrl(streamId);
+      }
       if (!mounted || !_shouldPlay || streamId != widget.channel.streamId) {
         return;
       }
@@ -128,12 +150,7 @@ class ChannelPreviewState extends ConsumerState<ChannelPreview>
         _hasVideo = false;
         _failed = false;
       });
-      await player.open(
-        Media(
-          service.getLiveStreamUrl(streamId),
-          httpHeaders: {'User-Agent': 'XtremFlow/1.0'},
-        ),
-      );
+      await player.open(Media(url, httpHeaders: headers));
     } catch (e) {
       debugPrint('ChannelPreview: $e');
       if (mounted) setState(() => _failed = true);
@@ -192,7 +209,14 @@ class ChannelPreviewState extends ConsumerState<ChannelPreview>
       ..add(
         player.stream.error.listen((e) {
           debugPrint('ChannelPreview: $e');
-          if (mounted && !_hasVideo) setState(() => _failed = true);
+          if (mounted && !_hasVideo) {
+            setState(() => _failed = true);
+            // A NorthLive stream that does not play leaves the list.
+            final id = _openedId;
+            if (id != null && isNorthliveId(id)) {
+              ref.read(northliveHealthProvider.notifier).record(id, null);
+            }
+          }
         }),
       );
     _player = player;
@@ -200,8 +224,10 @@ class ChannelPreviewState extends ConsumerState<ChannelPreview>
     // media_kit ignores it and renders at the stream's size).
     _controller = VideoController(
       player,
-      configuration:
-          const VideoControllerConfiguration(width: 640, height: 360),
+      configuration: const VideoControllerConfiguration(
+        width: 640,
+        height: 360,
+      ),
     );
     return player;
   }
@@ -239,8 +265,9 @@ class ChannelPreviewState extends ConsumerState<ChannelPreview>
   }
 
   static const _usualSize = Size(1920, 1080);
-  static const _mediaKitVideo =
-      MethodChannel('com.alexmercerind/media_kit_video');
+  static const _mediaKitVideo = MethodChannel(
+    'com.alexmercerind/media_kit_video',
+  );
 
   Future<void> _stop() async {
     final wasOpen = _openedId != null;

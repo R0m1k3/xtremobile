@@ -147,8 +147,9 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
 
   /// Film position for the plate: only its listeners rebuild, once per tick,
   /// never the whole player.
-  final ValueNotifier<VodProgress> _progress =
-      ValueNotifier(const VodProgress());
+  final ValueNotifier<VodProgress> _progress = ValueNotifier(
+    const VodProgress(),
+  );
 
   /// `21:52`, changes once a minute.
   final ValueNotifier<String> _clock = ValueNotifier('');
@@ -281,11 +282,8 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     });
   }
 
-  VodProgress get _currentProgress => VodProgress(
-        position: _position,
-        duration: _duration,
-        buffer: _buffer,
-      );
+  VodProgress get _currentProgress =>
+      VodProgress(position: _position, duration: _duration, buffer: _buffer);
 
   void _showToast(String text) {
     _toastTimer?.cancel();
@@ -360,8 +358,10 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
       // cache + 5s de readahead suffisent à absorber la gigue réseau tout en
       // restant nettement plus près du live edge.
       (_player.platform as dynamic)?.setProperty('cache-secs', '3');
-      (_player.platform as dynamic)
-          ?.setProperty('demuxer-max-bytes', '60000000'); // 60MB RAM max
+      (_player.platform as dynamic)?.setProperty(
+        'demuxer-max-bytes',
+        '60000000',
+      ); // 60MB RAM max
       (_player.platform as dynamic)?.setProperty('demuxer-readahead-secs', '5');
       (_player.platform as dynamic)?.setProperty('demuxer-thread', 'yes');
       // --- Plafond du buffer ARRIÈRE (stabilité longue durée) ---
@@ -370,8 +370,10 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
       // readahead il pousse le tas natif vers ~200 Mo et finit par déclencher
       // un kill mémoire Android après plusieurs heures. 8 Mo suffisent aux
       // resynchronisations internes du démuxeur.
-      (_player.platform as dynamic)
-          ?.setProperty('demuxer-max-back-bytes', '8000000');
+      (_player.platform as dynamic)?.setProperty(
+        'demuxer-max-back-bytes',
+        '8000000',
+      );
       // Si le buffer se vide : courte pause (0.5s) puis reprise — freeze minimal, SANS rattrapage
       // 0.5s vs 1.5s : moins de gel visible, moins de PTS gap à rattraper
       (_player.platform as dynamic)?.setProperty('cache-pause', 'yes');
@@ -423,8 +425,10 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     (_player.platform as dynamic)?.setProperty('aid', 'auto');
 
     // --- Seeking & Sync globaux ---
-    (_player.platform as dynamic)
-        ?.setProperty('hr-seek', 'no'); // Seeking rapide (plus sûr pour IPTV)
+    (_player.platform as dynamic)?.setProperty(
+      'hr-seek',
+      'no',
+    ); // Seeking rapide (plus sûr pour IPTV)
     (_player.platform as dynamic)?.setProperty('hr-seek-framedrop', 'yes');
     (_player.platform as dynamic)?.setProperty('cache-unlink-files', 'yes');
     (_player.platform as dynamic)?.setProperty(
@@ -436,8 +440,10 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     (_player.platform as dynamic)?.setProperty('network-timeout', '120');
     (_player.platform as dynamic)?.setProperty('stream-timeout', '120');
     (_player.platform as dynamic)?.setProperty('tls-verify', 'no');
-    (_player.platform as dynamic)
-        ?.setProperty('http-header-fields', 'User-Agent: XtremFlow/1.0');
+    (_player.platform as dynamic)?.setProperty(
+      'http-header-fields',
+      'User-Agent: XtremFlow/1.0',
+    );
 
     // --- Reconnexion réseau FFmpeg (consolidée) ---
     // IMPORTANT : reconnect_at_eof SUPPRIMÉ
@@ -513,6 +519,12 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
 
     _playerSubscriptions.add(
       _player.stream.position.listen((position) {
+        if (mounted &&
+            widget.northlive &&
+            !_isSeeking &&
+            _northliveRewound(position)) {
+          return;
+        }
         if (mounted && !_isSeeking) {
           // [v23.0] Track last position change time for time-based watchdog
           if (position != _lastKnownPosition) {
@@ -654,6 +666,12 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
         if (completed && mounted) {
           // For Live TV: do NOT reconnect immediately — let mpv handle it internally.
           // Only reconnect after a long pause (handled by watchdog).
+          // NorthLive: a stream that ends is a relay that stopped or a short
+          // video; the next server, not a replay of the same one.
+          if (widget.northlive) {
+            _northliveUnstable('completed');
+            return;
+          }
           if (widget.streamType == model.StreamType.live) {
             debugPrint(
               'MediaKitPlayer: Live stream completed signal — ignoring (mpv handles reconnect internally)',
@@ -688,8 +706,10 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
   void _startClock() {
     if (_clockTimer != null && _clockTimer!.isActive) return;
     _updateTime();
-    _clockTimer =
-        Timer.periodic(const Duration(seconds: 1), (_) => _updateTime());
+    _clockTimer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => _updateTime(),
+    );
   }
 
   void _stopClock() {
@@ -890,10 +910,9 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     }
 
     // Save position (saveResumePosition handles the 30s minimum check)
-    ref.read(mobileWatchHistoryProvider.notifier).saveResumePosition(
-          _contentId,
-          _position.inSeconds,
-        );
+    ref
+        .read(mobileWatchHistoryProvider.notifier)
+        .saveResumePosition(_contentId, _position.inSeconds);
   }
 
   /// Seek to resume position with retry logic
@@ -936,12 +955,52 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
         delay = left.isNegative ? const Duration(seconds: 30) : left;
       }
     }
-    _tokenTimer = Timer(
-      delay,
-      () {
-        if (mounted && !_isReleased) _loadStream();
-      },
-    );
+    _tokenTimer = Timer(delay, () {
+      if (mounted && !_isReleased) _loadStream();
+    });
+  }
+
+  // NorthLive relays sometimes restart: the segment numbers go back and the
+  // picture replays what was already shown, in a loop. Seen as the position
+  // jumping back, or the stream ending.
+  Duration _northliveLast = Duration.zero;
+  DateTime _northliveOpenedAt = DateTime(0);
+  int _northliveRewinds = 0;
+
+  bool _northliveRewound(Duration position) {
+    final back = _northliveLast - position;
+    _northliveLast = position;
+    // The first seconds after an open: media_kit seeks to 0 when it rebuilds
+    // the surface.
+    if (DateTime.now().difference(_northliveOpenedAt) <
+        const Duration(seconds: 8)) {
+      return false;
+    }
+    if (back < const Duration(seconds: 5)) return false;
+    _northliveUnstable('rewind ${back.inSeconds}s');
+    return true;
+  }
+
+  /// Next server of the channel; after three failures the channel is hidden
+  /// and playback stops.
+  void _northliveUnstable(String why) {
+    if (!mounted || _isReleased) return;
+    debugPrint('NorthLive: unstable stream ($why)');
+    _northliveRewinds++;
+    _northliveOpenedAt = DateTime.now();
+    _northliveLast = Duration.zero;
+    if (_northliveRewinds >= 3) {
+      ref.read(northliveHealthProvider.notifier).record(_currentStreamId, null);
+      _tokenTimer?.cancel();
+      _player.stop();
+      setState(() {
+        _errorMessage = 'Chaîne instable : elle repart en arrière en boucle';
+        _isLoading = false;
+      });
+      return;
+    }
+    _northliveServer++;
+    _loadStream();
   }
 
   void _attemptReconnect() {
@@ -950,6 +1009,12 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     if (widget.northlive) _northliveServer++;
     if (_reconnectAttempts >= _maxReconnectAttempts) {
       _reconnectLabel.value = null;
+      // NorthLive: no server of the channel plays, hide it from the list.
+      if (widget.northlive) {
+        ref
+            .read(northliveHealthProvider.notifier)
+            .record(_currentStreamId, null);
+      }
       setState(() {
         _errorMessage = 'Flux interrompu après plusieurs tentatives';
         _isLoading = false;
@@ -1165,6 +1230,8 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
           throw Exception('Chaîne NorthLive indisponible pour le moment');
         }
         streamUrl = server.url;
+        _northliveOpenedAt = DateTime.now();
+        _northliveLast = Duration.zero;
         httpHeaders = const {
           'User-Agent': northliveUserAgent,
           'Referer': 'https://northlive.lol/',
@@ -1281,8 +1348,9 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     if (widget.northlive) return;
     try {
       // Use shared provider service so EPG cached by channel cards is reused instantly
-      final service =
-          await ref.read(mobileXtreamServiceProvider(widget.playlist).future);
+      final service = await ref.read(
+        mobileXtreamServiceProvider(widget.playlist).future,
+      );
       final epg = await service.getShortEPG(streamId);
       // Zapping fast: a late answer for a channel left behind is dropped.
       if (mounted && streamId == _currentStreamId) {
@@ -1314,6 +1382,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     }
     _zapTimer?.cancel();
     _northliveServer = 0;
+    _northliveRewinds = 0;
     setState(() {
       _currentIndex = index;
       _epg = null;
@@ -1331,6 +1400,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
   void _switchChannel(int index) {
     _zapTimer?.cancel();
     _northliveServer = 0;
+    _northliveRewinds = 0;
     _channelListTimer?.cancel();
     setState(() {
       _currentIndex = index;
@@ -1531,8 +1601,10 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     final episodeTitle = _currentEpisode?.title.trim() ?? '';
     final meaningful = episodeTitle.isNotEmpty &&
         !episodeTitle.toLowerCase().contains(series.toLowerCase()) &&
-        !RegExp(r'^(episode|épisode|ep\.?|e)\s*\d+$', caseSensitive: false)
-            .hasMatch(episodeTitle);
+        !RegExp(
+          r'^(episode|épisode|ep\.?|e)\s*\d+$',
+          caseSensitive: false,
+        ).hasMatch(episodeTitle);
     return meaningful ? (episodeTitle, '$series · $se') : (series, se);
   }
 
@@ -1873,8 +1945,9 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
 
   @override
   Widget build(BuildContext context) {
-    final aspectMode =
-        ref.watch(mobileSettingsProvider.select((s) => s.aspectRatioMode));
+    final aspectMode = ref.watch(
+      mobileSettingsProvider.select((s) => s.aspectRatioMode),
+    );
     final tv = _isTv;
 
     return Theme(
@@ -1981,8 +2054,9 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
 
   List<Widget> _buildTvOsd(String aspectMode) {
     if (!_showControls) return const [];
-    final statsOn =
-        ref.watch(mobileSettingsProvider.select((s) => s.showDebugStats));
+    final statsOn = ref.watch(
+      mobileSettingsProvider.select((s) => s.showDebugStats),
+    );
     final statsButton = OsdButton(
       key: const ValueKey('osd-stats'),
       icon: Icons.ssid_chart_rounded,
@@ -2527,9 +2601,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
           }
           final connecting = _isLoading || _isReconnecting;
           if (connecting && !(_isLive && _showControls)) {
-            return OsdStatusPill(
-              text: _isLive ? 'Connexion…' : 'Chargement…',
-            );
+            return OsdStatusPill(text: _isLive ? 'Connexion…' : 'Chargement…');
           }
           if (!connecting && _bufferingVisible.value) {
             return const OsdStatusPill(text: 'Mise en mémoire tampon…');
