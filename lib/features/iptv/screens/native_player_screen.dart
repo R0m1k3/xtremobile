@@ -14,6 +14,7 @@ import 'package:xtremobile/features/iptv/widgets/player_osd.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:xtremobile/core/models/iptv_models.dart' as model;
 import 'package:xtremobile/core/models/playlist_config.dart';
+import 'package:xtremobile/features/iptv/services/northlive_service.dart';
 import 'package:xtremobile/features/iptv/services/xtream_service_mobile.dart';
 import 'package:xtremobile/mobile/providers/mobile_settings_providers.dart';
 import 'package:xtremobile/mobile/providers/mobile_xtream_providers.dart';
@@ -48,6 +49,10 @@ class NativePlayerScreen extends ConsumerStatefulWidget {
   // Experimental
   final bool forceDeinterlace;
 
+  /// NorthLive channels: addresses come from [northliveCatalogProvider]
+  /// (tokens renewed before they expire), not from the Xtream panel.
+  final bool northlive;
+
   const NativePlayerScreen({
     super.key,
     required this.streamId,
@@ -64,6 +69,7 @@ class NativePlayerScreen extends ConsumerStatefulWidget {
     this.episodes,
     this.seriesName,
     this.forceDeinterlace = false,
+    this.northlive = false,
   });
 
   final Duration? initialPosition;
@@ -115,6 +121,13 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
   String? _errorMessage;
   late int _currentIndex;
   XtreamServiceMobile? _xtreamService;
+
+  /// NorthLive: server of the current channel in use (0 = main), moved on
+  /// to the next one when a reconnect is needed.
+  int _northliveServer = 0;
+
+  /// NorthLive: reopens the stream with a new token before this one ends.
+  Timer? _tokenTimer;
   _Osd _osd = _Osd.actions;
 
   /// VOD (TV): the row of buttons is open under the bar (▼).
@@ -742,6 +755,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     _liveWatchdog?.cancel();
     _liveWatchdog = null;
     _epgTimer?.cancel();
+    _tokenTimer?.cancel();
     _epgTimer = null;
     _controlsTimer?.cancel();
     _controlsTimer = null;
@@ -781,6 +795,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     _clockTimer?.cancel();
     _controlsTimer?.cancel();
     _epgTimer?.cancel();
+    _tokenTimer?.cancel();
     _liveWatchdog?.cancel();
     _channelListTimer?.cancel();
     _channelListScrollController.dispose();
@@ -908,8 +923,31 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
   }
 
   /// Attempt to reconnect a live stream that stopped
+  /// NorthLive: the stream is reopened with a new token every 27 minutes
+  /// (a brief reload), sooner if the token ends before that.
+  void _scheduleTokenRenewal(DateTime? expiresAt) {
+    _tokenTimer?.cancel();
+    var delay = NorthliveCatalogNotifier.refreshEvery;
+    if (expiresAt != null) {
+      final left = expiresAt
+          .subtract(const Duration(seconds: 90))
+          .difference(DateTime.now());
+      if (left < delay) {
+        delay = left.isNegative ? const Duration(seconds: 30) : left;
+      }
+    }
+    _tokenTimer = Timer(
+      delay,
+      () {
+        if (mounted && !_isReleased) _loadStream();
+      },
+    );
+  }
+
   void _attemptReconnect() {
     if (!mounted || _isReleased) return;
+    // NorthLive: the next server of the channel may still be up.
+    if (widget.northlive) _northliveServer++;
     if (_reconnectAttempts >= _maxReconnectAttempts) {
       _reconnectLabel.value = null;
       setState(() {
@@ -1034,6 +1072,10 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
   // ...
 
   Future<void> _initializeServiceAndPlayer() async {
+    if (widget.northlive) {
+      await _loadStream();
+      return;
+    }
     try {
       final dir = await getApplicationDocumentsDirectory();
       _xtreamService = XtreamServiceMobile(dir.path);
@@ -1067,7 +1109,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
 
   Future<void> _loadStream({Duration? startAt}) async {
     try {
-      if (_xtreamService == null) return;
+      if (_xtreamService == null && !widget.northlive) return;
       // The app went to background while a (re)load was queued — do not bring
       // the stream back up behind the user.
       if (_isReleased || !mounted) return;
@@ -1098,9 +1140,10 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
       final currentStreamId = _currentStreamId;
 
       // Load EPG if Live TV (with periodic refresh every 5 min)
-      if (widget.streamType == model.StreamType.live) {
+      if (widget.streamType == model.StreamType.live && !widget.northlive) {
         _loadEpg(currentStreamId);
         _epgTimer?.cancel();
+        _tokenTimer?.cancel();
         _epgTimer = Timer.periodic(const Duration(minutes: 5), (_) {
           _loadEpg(currentStreamId);
         });
@@ -1109,8 +1152,25 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
       // ... (rest of _loadStream logic: get url, open player)
       // Build stream URL based on type
       String streamUrl;
+      var httpHeaders = const {'User-Agent': 'XtremFlow/1.0'};
 
-      if (widget.streamType == model.StreamType.live) {
+      if (widget.northlive) {
+        final server = await ref
+            .read(northliveCatalogProvider.notifier)
+            .play(currentStreamId, serverIndex: _northliveServer);
+        if (!mounted || _isReleased || currentStreamId != _currentStreamId) {
+          return;
+        }
+        if (server == null) {
+          throw Exception('Chaîne NorthLive indisponible pour le moment');
+        }
+        streamUrl = server.url;
+        httpHeaders = const {
+          'User-Agent': northliveUserAgent,
+          'Referer': 'https://northlive.lol/',
+        };
+        _scheduleTokenRenewal(server.expiresAt);
+      } else if (widget.streamType == model.StreamType.live) {
         streamUrl = _xtreamService!.getLiveStreamUrl(currentStreamId);
       } else if (widget.streamType == model.StreamType.vod) {
         streamUrl = _xtreamService!.getVodStreamUrl(
@@ -1142,7 +1202,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
       }
 
       await _player.open(
-        Media(streamUrl, httpHeaders: {'User-Agent': 'XtremFlow/1.0'}),
+        Media(streamUrl, httpHeaders: httpHeaders),
         play: true,
       );
 
@@ -1218,6 +1278,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
   }
 
   Future<void> _loadEpg(String streamId) async {
+    if (widget.northlive) return;
     try {
       // Use shared provider service so EPG cached by channel cards is reused instantly
       final service =
@@ -1252,6 +1313,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
       return;
     }
     _zapTimer?.cancel();
+    _northliveServer = 0;
     setState(() {
       _currentIndex = index;
       _epg = null;
@@ -1268,6 +1330,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
 
   void _switchChannel(int index) {
     _zapTimer?.cancel();
+    _northliveServer = 0;
     _channelListTimer?.cancel();
     setState(() {
       _currentIndex = index;
