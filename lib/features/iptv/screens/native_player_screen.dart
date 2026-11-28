@@ -923,16 +923,21 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
   }
 
   /// Attempt to reconnect a live stream that stopped
-  /// NorthLive: a token lasts about an hour; a minute and a half before it
-  /// ends, the stream is reopened with a fresh one (a brief reload).
+  /// NorthLive: the stream is reopened with a new token every 27 minutes
+  /// (a brief reload), sooner if the token ends before that.
   void _scheduleTokenRenewal(DateTime? expiresAt) {
     _tokenTimer?.cancel();
-    if (expiresAt == null) return;
-    final delay = expiresAt
-        .subtract(const Duration(seconds: 90))
-        .difference(DateTime.now());
+    var delay = NorthliveCatalogNotifier.refreshEvery;
+    if (expiresAt != null) {
+      final left = expiresAt
+          .subtract(const Duration(seconds: 90))
+          .difference(DateTime.now());
+      if (left < delay) {
+        delay = left.isNegative ? const Duration(seconds: 30) : left;
+      }
+    }
     _tokenTimer = Timer(
-      delay.isNegative ? const Duration(seconds: 30) : delay,
+      delay,
       () {
         if (mounted && !_isReleased) _loadStream();
       },
@@ -1152,7 +1157,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
       if (widget.northlive) {
         final server = await ref
             .read(northliveCatalogProvider.notifier)
-            .urlFor(currentStreamId, serverIndex: _northliveServer);
+            .play(currentStreamId, serverIndex: _northliveServer);
         if (!mounted || _isReleased || currentStreamId != _currentStreamId) {
           return;
         }

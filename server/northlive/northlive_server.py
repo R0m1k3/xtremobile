@@ -2,14 +2,15 @@
 """
 NorthLive pour XtremFlow : catalogue des chaînes TV live, jetons frais, flux morts retirés.
 
-Toutes les REFRESH_MINUTES (27 par défaut) :
+En continu (une passe complète dure ~35 min, puis pause jusqu'à REFRESH_MINUTES) :
   1. lit le catalogue webflix.life (/api/tv) ;
-  2. pour chaque chaîne, demande à northlive.lol une URL jetonnée par serveur ;
-  3. teste chaque URL (playlist HLS valide) et ne garde que les flux qui répondent ;
-  4. publie le résultat sur http://<hôte>:8080/channels.json.
+  2. pour chaque chaîne, demande à northlive.lol une URL jetonnée par serveur
+     et la teste aussitôt (playlist HLS valide) ;
+  3. publie sur /channels.json les chaînes et les serveurs qui répondent (sans URL).
 
-Les jetons durent environ une heure : l'appli lit `expires_at` et reprend une URL fraîche
-avant l'échéance. Bibliothèque standard Python uniquement.
+Le jeton se prend au moment de regarder : GET /play?id=<id>&server=<slug> renvoie une URL
+neuve (~2 s). L'appli la redemande toutes les 27 minutes pendant la lecture, avant
+l'échéance du jeton (~1 h). Bibliothèque standard Python uniquement.
 
 Variables d'environnement :
   PORT             port HTTP (8080)
@@ -41,10 +42,11 @@ BACKOFF = [4, 9, 18, 30, 45]
 
 PORT = int(os.environ.get("PORT", "8080"))
 REFRESH_MINUTES = float(os.environ.get("REFRESH_MINUTES", "27"))
+# Un jeton déjà servi est réutilisé tant qu'il lui reste au moins ce temps.
+REUSE_MIN_LEFT = 35 * 60
 ACCESS_KEY = os.environ.get("ACCESS_KEY", "").strip()
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 WORKERS = int(os.environ.get("WORKERS", "3"))
-PROBE_WORKERS = 8
 
 
 def log(msg):
@@ -64,7 +66,8 @@ def _throttle():
         _last[0] = time.time()
 
 
-def http(url, data=None, headers=None, timeout=30, retries=5, max_bytes=None):
+def http(url, data=None, headers=None, timeout=30, retries=5, max_bytes=None, urgent=False):
+    """urgent : demande de lecture, passe devant la collecte (pas de file d'attente)."""
     h = {"User-Agent": UA, "Accept": "*/*"}
     if headers:
         h.update(headers)
@@ -74,7 +77,7 @@ def http(url, data=None, headers=None, timeout=30, retries=5, max_bytes=None):
         h["Content-Type"] = "application/json"
     last = None
     for i in range(retries):
-        if "northlive.lol" in url:
+        if "northlive.lol" in url and not urgent:
             _throttle()
         try:
             req = urllib.request.Request(
@@ -152,11 +155,16 @@ def fetch_catalog():
     return out
 
 
-def resolve(cid, meta):
-    """Une chaîne -> ses serveurs avec une URL jetonnée (ceux qui en ont une)."""
+def resolve(cid, meta, only=None, urgent=False):
+    """Une chaîne -> ses serveurs avec une URL jetonnée (ceux qui en ont une).
+
+    only : ne demander le jeton que pour ce serveur (slug), s'il existe.
+    """
     slug = cid.split(":", 1)[1]
+    retries = 3 if urgent else 5
     st, txt = http("%s/api/tv/northlive-player?slug=%s&format=json" % (WEBFLIX, slug),
-                   headers={"Referer": WEBFLIX + "/tv", "Accept": "application/json"})
+                   headers={"Referer": WEBFLIX + "/tv", "Accept": "application/json"},
+                   retries=retries, urgent=urgent)
     if st != 200:
         return None
     try:
@@ -167,7 +175,8 @@ def resolve(cid, meta):
         return None
     m = re.search(r"api_key=([^&]+)", pu)
     key = m.group(1) if m else None
-    st, page = http(pu, headers={"Referer": WEBFLIX + "/", "Accept": "text/html"})
+    st, page = http(pu, headers={"Referer": WEBFLIX + "/", "Accept": "text/html"},
+                    retries=retries, urgent=urgent)
     if st != 200:
         return None
     variants, tok, prim = [], None, None
@@ -184,6 +193,8 @@ def resolve(cid, meta):
     if m:
         prim = m.group(1)
 
+    if only and any(v.get("slug") == only for v in variants):
+        variants = [v for v in variants if v.get("slug") == only]
     servers = []
     for v in variants:
         body = {"slug": v.get("slug")}
@@ -193,7 +204,8 @@ def resolve(cid, meta):
             hdr["Authorization"] = "Bearer " + key
         if tok:
             body["play_token"] = tok
-        st, txt = http("%s/api/v1/index.php?route=play_url" % NORTH, data=body, headers=hdr)
+        st, txt = http("%s/api/v1/index.php?route=play_url" % NORTH, data=body, headers=hdr,
+                       retries=retries, urgent=urgent)
         if st != 200:
             continue
         try:
@@ -233,6 +245,10 @@ def harvest():
 
     def one(kv):
         r = _safe(resolve, *kv)
+        if r:
+            # Testé tout de suite, avec un jeton qui vient d'être émis.
+            for srv in r["servers"]:
+                srv["alive"] = bool(_safe(probe, srv["url"]))
         done[0] += 1
         if done[0] % 100 == 0:
             log("  jetons : %d/%d chaînes" % (done[0], len(cat)))
@@ -241,16 +257,9 @@ def harvest():
     with ThreadPoolExecutor(max_workers=WORKERS) as ex:
         recs = [r for r in ex.map(one, cat.items()) if r]
     servers = [s for r in recs for s in r["servers"]]
-    log("jetons : %d flux sur %d chaînes (%.0f s)" % (len(servers), len(recs), time.time() - t0))
-
-    with ThreadPoolExecutor(max_workers=PROBE_WORKERS) as ex:
-        alive = list(ex.map(lambda s: bool(_safe(probe, s["url"])), servers))
-    for s, ok in zip(servers, alive):
-        s["alive"] = ok
-
     channels = []
     for r in recs:
-        live = [{"label": s["label"], "url": s["url"], "expires_at": token_expiry(s["url"])}
+        live = [{"label": s["label"], "slug": s["slug"]}
                 for s in r["servers"] if s.get("alive")]
         if live:
             channels.append({**r, "servers": live})
@@ -267,6 +276,35 @@ def harvest():
     }
 
 
+# ------------------------------------------------------------------ lecture
+_play_cache = {}
+_play_lock = threading.Lock()
+
+
+def play(cid, server=None):
+    """URL jetonnée neuve pour une chaîne (serveur demandé, sinon le premier qui répond)."""
+    key = (cid, server or "")
+    now = time.time()
+    with _play_lock:
+        hit = _play_cache.get(key)
+    if hit and (hit["expires_at"] or 0) - now > REUSE_MIN_LEFT:
+        return hit
+    meta = CATALOG.meta(cid)
+    if meta is None:
+        return None
+    r = resolve(cid, meta, only=server, urgent=True)
+    if not r or not r["servers"]:
+        return None
+    srv = next((s for s in r["servers"] if s["slug"] == server), r["servers"][0])
+    out = {"id": cid, "label": srv["label"], "slug": srv["slug"], "url": srv["url"],
+           "expires_at": token_expiry(srv["url"])}
+    with _play_lock:
+        _play_cache[key] = out
+        for k in [k for k, v in _play_cache.items() if (v["expires_at"] or 0) < now]:
+            del _play_cache[k]
+    return out
+
+
 def _safe(fn, *args):
     try:
         return fn(*args)
@@ -281,6 +319,7 @@ class Catalog:
         self.lock = threading.Lock()
         self.raw = b""
         self.gz = b""
+        self.by_id = {}
         self.path = os.path.join(DATA_DIR, "channels.json")
         try:
             with open(self.path, "rb") as f:
@@ -290,9 +329,18 @@ class Catalog:
             pass
 
     def _set(self, raw):
+        try:
+            by_id = {c["id"]: c for c in json.loads(raw).get("channels", [])}
+        except Exception:
+            by_id = {}
         with self.lock:
             self.raw = raw
             self.gz = gzip.compress(raw, 6)
+            self.by_id = by_id
+
+    def meta(self, cid):
+        with self.lock:
+            return self.by_id.get(cid)
 
     def publish(self, data):
         raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -347,12 +395,19 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/health":
             raw, _ = CATALOG.get()
             return self._send(200 if raw else 503, b'{"ready":%s}' % (b"true" if raw else b"false"))
-        if u.path != "/channels.json":
+        if u.path not in ("/channels.json", "/play"):
             return self._send(404, b'{"error":"not found"}')
+        q = parse_qs(u.query)
         if ACCESS_KEY:
-            given = parse_qs(u.query).get("key", [""])[0] or self.headers.get("X-Access-Key", "")
+            given = q.get("key", [""])[0] or self.headers.get("X-Access-Key", "")
             if given != ACCESS_KEY:
                 return self._send(401, b'{"error":"key"}')
+        if u.path == "/play":
+            cid = q.get("id", [""])[0]
+            res = _safe(play, cid, q.get("server", [""])[0] or None)
+            if not res:
+                return self._send(502, b'{"error":"no stream"}')
+            return self._send(200, json.dumps(res).encode())
         raw, gz = CATALOG.get()
         if not raw:
             return self._send(503, b'{"error":"first harvest in progress"}')

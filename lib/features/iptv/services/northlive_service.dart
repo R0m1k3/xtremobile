@@ -8,10 +8,10 @@ import 'package:xtremobile/mobile/providers/mobile_settings_providers.dart';
 
 /// NorthLive channels, served by `server/northlive` (see its README).
 ///
-/// The server gathers fresh stream tokens every 27 minutes and drops dead
-/// streams, so every channel here has at least one server that answered.
-/// A token lasts about an hour: the player asks [NorthliveCatalogNotifier.urlFor]
-/// for a fresh address before the current one expires.
+/// The server keeps re-checking every channel and lists only the servers that
+/// answered. The stream address itself is asked for at play time
+/// ([NorthliveCatalogNotifier.play]): its token is new, and the player asks
+/// again every 27 minutes, before the token (about an hour) runs out.
 
 /// Stream ids of NorthLive channels start with this prefix (`northlive:slug`):
 /// they have no Xtream EPG.
@@ -19,29 +19,27 @@ const northlivePrefix = 'northlive:';
 
 bool isNorthliveId(String streamId) => streamId.startsWith(northlivePrefix);
 
+/// One working server of a channel (`Serveur 1`, `Serveur B`…).
 class NorthliveServer {
-  const NorthliveServer({
-    required this.label,
-    required this.url,
-    this.expiresAt,
-  });
+  const NorthliveServer({required this.label, required this.slug});
 
   final String label;
+  final String slug;
+
+  factory NorthliveServer.fromJson(Map<String, dynamic> json) =>
+      NorthliveServer(
+        label: json['label']?.toString() ?? 'Serveur',
+        slug: json['slug']?.toString() ?? '',
+      );
+}
+
+/// An address to play, with its token's end.
+class NorthlivePlay {
+  const NorthlivePlay({required this.url, required this.label, this.expiresAt});
+
   final String url;
-
-  /// When the token in [url] stops working; null when it has none.
+  final String label;
   final DateTime? expiresAt;
-
-  factory NorthliveServer.fromJson(Map<String, dynamic> json) {
-    final exp = json['expires_at'];
-    return NorthliveServer(
-      label: json['label']?.toString() ?? 'Serveur',
-      url: json['url']?.toString() ?? '',
-      expiresAt: exp is num
-          ? DateTime.fromMillisecondsSinceEpoch(exp.toInt() * 1000)
-          : null,
-    );
-  }
 }
 
 class NorthliveChannel {
@@ -78,7 +76,7 @@ class NorthliveChannel {
       servers: [
         for (final s in (json['servers'] as List?) ?? const [])
           if (s is Map<String, dynamic>) NorthliveServer.fromJson(s),
-      ].where((s) => s.url.isNotEmpty).toList(),
+      ],
     );
   }
 
@@ -155,9 +153,6 @@ class NorthliveNotConfigured implements Exception {
 class NorthliveCatalogNotifier extends AsyncNotifier<NorthliveCatalog> {
   static const refreshEvery = Duration(minutes: 27);
 
-  /// A token closer than this to its end is not handed to the player.
-  static const _tokenMargin = Duration(minutes: 2);
-
   final _dio = Dio(
     BaseOptions(
       connectTimeout: const Duration(seconds: 8),
@@ -200,29 +195,45 @@ class NorthliveCatalogNotifier extends AsyncNotifier<NorthliveCatalog> {
     }
   }
 
-  /// A playable address for [streamId] on server [serverIndex] (0 = main),
-  /// with a token that still has a couple of minutes ahead of it. Reloads
-  /// the catalogue when the one in hand is too old.
-  Future<NorthliveServer?> urlFor(String streamId,
-      {int serverIndex = 0}) async {
-    NorthliveServer? pick(NorthliveCatalog? catalog) {
-      final servers = catalog?.byStreamId(streamId)?.servers;
-      if (servers == null || servers.isEmpty) return null;
-      return servers[serverIndex % servers.length];
-    }
+  /// A new address for [streamId] on server [serverIndex] (0 = main, then
+  /// round the channel's working servers), from the server's `/play`.
+  Future<NorthlivePlay?> play(String streamId, {int serverIndex = 0}) async {
+    final base = ref.read(mobileSettingsProvider).northliveUrl;
+    if (base.isEmpty) throw const NorthliveNotConfigured();
+    final servers = state.valueOrNull?.byStreamId(streamId)?.servers ?? [];
+    final server =
+        servers.isEmpty ? null : servers[serverIndex % servers.length];
 
-    bool fresh(NorthliveServer? s) {
-      final exp = s?.expiresAt;
-      return s != null &&
-          (exp == null || exp.isAfter(DateTime.now().add(_tokenMargin)));
+    final uri = Uri.parse(base);
+    final path = uri.path.endsWith('channels.json')
+        ? '${uri.path.substring(0, uri.path.length - 'channels.json'.length)}play'
+        : '/play';
+    final playUri = uri.replace(
+      path: path,
+      queryParameters: {
+        ...uri.queryParameters,
+        'id': streamId,
+        if (server != null && server.slug.isNotEmpty) 'server': server.slug,
+      },
+    );
+    try {
+      final response = await _dio.getUri<dynamic>(playUri);
+      final data = response.data;
+      if (data is! Map<String, dynamic>) return null;
+      final url = data['url']?.toString() ?? '';
+      if (url.isEmpty) return null;
+      final exp = data['expires_at'];
+      return NorthlivePlay(
+        url: url,
+        label: data['label']?.toString() ?? server?.label ?? '',
+        expiresAt: exp is num
+            ? DateTime.fromMillisecondsSinceEpoch(exp.toInt() * 1000)
+            : null,
+      );
+    } on DioException catch (e) {
+      debugPrint('NorthLive: play $streamId failed: $e');
+      return null;
     }
-
-    var server = pick(state.valueOrNull);
-    if (!fresh(server)) {
-      await refresh();
-      server = pick(state.valueOrNull);
-    }
-    return server;
   }
 }
 
