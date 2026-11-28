@@ -26,7 +26,8 @@ bool isNorthliveId(String streamId) => streamId.startsWith(northlivePrefix);
 
 const _webflix = 'https://webflix.life';
 const _north = 'https://northlive.lol';
-const northliveUserAgent = 'Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 '
+const northliveUserAgent =
+    'Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 '
     '(KHTML, like Gecko) Chrome/126.0 Safari/537.36';
 
 /// An address to play, with its token's end.
@@ -81,24 +82,24 @@ class NorthliveChannel {
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'country': country,
-        'categories': categories,
-        'logo': logo,
-      };
+    'id': id,
+    'name': name,
+    'country': country,
+    'categories': categories,
+    'logo': logo,
+  };
 
   /// The same channel in the app's Live TV model, so the usual rows and
   /// player show it.
   model.Channel toChannel() => model.Channel(
-        streamId: streamId,
-        num: '',
-        name: name,
-        streamType: 'live',
-        streamIcon: logo,
-        categoryId: group,
-        categoryName: categories.isEmpty ? group : categories.join(' · '),
-      );
+    streamId: streamId,
+    num: '',
+    name: name,
+    streamType: 'live',
+    streamIcon: logo,
+    categoryId: group,
+    categoryName: categories.isEmpty ? group : categories.join(' · '),
+  );
 }
 
 class NorthliveCatalog {
@@ -121,13 +122,12 @@ class NorthliveCatalog {
     for (final c in channels) {
       if (visible(c)) (map[c.group] ??= []).add(c);
     }
-    return map.entries.toList()
-      ..sort((a, b) {
-        if (a.key == 'France') return -1;
-        if (b.key == 'France') return 1;
-        final byCount = b.value.length.compareTo(a.value.length);
-        return byCount != 0 ? byCount : a.key.compareTo(b.key);
-      });
+    return map.entries.toList()..sort((a, b) {
+      if (a.key == 'France') return -1;
+      if (b.key == 'France') return 1;
+      final byCount = b.value.length.compareTo(a.value.length);
+      return byCount != 0 ? byCount : a.key.compareTo(b.key);
+    });
   }
 }
 
@@ -176,12 +176,11 @@ class NorthliveClient {
     String url, {
     Map<String, String>? headers,
     bool urgent = false,
-  }) =>
-      _send(
-        () => _dio.get<String>(url, options: Options(headers: headers)),
-        // Only northlive.lol limits its rate.
-        urgent || !(Uri.tryParse(url)?.host.endsWith('northlive.lol') ?? false),
-      );
+  }) => _send(
+    () => _dio.get<String>(url, options: Options(headers: headers)),
+    // Only northlive.lol limits its rate.
+    urgent || !(Uri.tryParse(url)?.host.endsWith('northlive.lol') ?? false),
+  );
 
   Future<Response<String>?> _send(
     Future<Response<String>> Function() call,
@@ -224,7 +223,7 @@ class NorthliveClient {
     while (true) {
       final d = _json(
         await _get(
-          '$_webflix/api/tv?limit=$page&offset=$offset',
+          '$_webflix/api/tv?country=France&limit=$page&offset=$offset',
           headers: {'Referer': '$_webflix/tv', 'Accept': 'application/json'},
           urgent: true,
         ),
@@ -334,22 +333,27 @@ class NorthliveClient {
     final text = r?.statusCode == 200 ? (r!.data ?? '').trimLeft() : '';
     if (!text.startsWith('#EXTM3U')) return null;
     if (!text.contains('#EXT-X-STREAM-INF')) return (url, text);
-    final variant = text.split('\n').map((l) => l.trim()).firstWhere(
+    final variant = text
+        .split('\n')
+        .map((l) => l.trim())
+        .firstWhere(
           (l) => l.isNotEmpty && !l.startsWith('#'),
           orElse: () => '',
         );
     if (variant.isEmpty) return null;
     final vUrl = r!.realUri.resolve(variant).toString();
-    final v =
-        await _get(vUrl, headers: {'Referer': '$_north/'}, urgent: urgent);
+    final v = await _get(
+      vUrl,
+      headers: {'Referer': '$_north/'},
+      urgent: urgent,
+    );
     final vt = v?.statusCode == 200 ? (v!.data ?? '').trimLeft() : '';
     return vt.startsWith('#EXTM3U') ? (vUrl, vt) : null;
   }
 
   static int? _sequence(String playlist) => int.tryParse(
-        RegExp(r'#EXT-X-MEDIA-SEQUENCE:(\d+)').firstMatch(playlist)?.group(1) ??
-            '',
-      );
+    RegExp(r'#EXT-X-MEDIA-SEQUENCE:(\d+)').firstMatch(playlist)?.group(1) ?? '',
+  );
 
   /// A live playlist with segments. Closed playlists (`#EXT-X-ENDLIST`, VOD)
   /// are short videos that the player would replay in a loop.
@@ -480,14 +484,14 @@ class NorthliveCatalogNotifier extends AsyncNotifier<NorthliveCatalog> {
   Future<NorthliveCatalog?> _cached() async {
     try {
       final box = await _box();
-      final raw = box.get('catalog');
+      final raw = box.get('catalog_fr');
       if (raw is! String) return null;
       final d = jsonDecode(raw) as Map<String, dynamic>;
       return NorthliveCatalog(
         channels: [
           for (final c in d['channels'] as List)
             NorthliveChannel.fromJson(c as Map<String, dynamic>),
-        ],
+        ].where((c) => c.country == 'France').toList(),
         fetchedAt: DateTime.fromMillisecondsSinceEpoch(d['at'] as int),
       );
     } catch (e) {
@@ -503,8 +507,11 @@ class NorthliveCatalogNotifier extends AsyncNotifier<NorthliveCatalog> {
       fetchedAt: DateTime.now(),
     );
     final box = await _box();
+    // Left by v1.9.10 / v1.9.11 (every country, looser checks).
+    await box.deleteAll(const ['catalog', 'health']);
     await box.put(
-      'catalog',
+      // Not 'catalog': v1.9.10 kept every country under that key.
+      'catalog_fr',
       jsonEncode({
         'at': catalog.fetchedAt.millisecondsSinceEpoch,
         'channels': [for (final c in channels) c.toJson()],
@@ -543,8 +550,8 @@ class NorthliveCatalogNotifier extends AsyncNotifier<NorthliveCatalog> {
 
 final northliveCatalogProvider =
     AsyncNotifierProvider<NorthliveCatalogNotifier, NorthliveCatalog>(
-  NorthliveCatalogNotifier.new,
-);
+      NorthliveCatalogNotifier.new,
+    );
 
 // ─── Dead streams ──────────────────────────────────────────────────────────
 
@@ -677,14 +684,14 @@ class NorthliveHealthNotifier extends Notifier<Map<String, NorthliveHealth>> {
           .then((play) => record(c.streamId, play))
           .catchError((Object e) => debugPrint('NorthLive: check $e'))
           .whenComplete(() {
-        _running--;
-        _pump();
-      });
+            _running--;
+            _pump();
+          });
     }
   }
 }
 
 final northliveHealthProvider =
     NotifierProvider<NorthliveHealthNotifier, Map<String, NorthliveHealth>>(
-  NorthliveHealthNotifier.new,
-);
+      NorthliveHealthNotifier.new,
+    );
