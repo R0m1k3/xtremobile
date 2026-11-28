@@ -136,8 +136,10 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
         ref.read(mobileLiveCategoriesProvider(widget.playlist).future),
         if (categoryId != null)
           ref.read(
-            mobileLiveChannelsByCategoryProvider((widget.playlist, categoryId))
-                .future,
+            mobileLiveChannelsByCategoryProvider((
+              widget.playlist,
+              categoryId,
+            )).future,
           ),
       ]);
     } catch (_) {
@@ -235,10 +237,11 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
   ) {
     List<model.Category> categories;
     if (settings.liveTvKeywords.isNotEmpty) {
-      categories = all
-          .where((cat) => settings.matchesLiveTvFilter(cat.categoryName))
-          .toList()
-        ..sort((a, b) => a.categoryName.compareTo(b.categoryName));
+      categories =
+          all
+              .where((cat) => settings.matchesLiveTvFilter(cat.categoryName))
+              .toList()
+            ..sort((a, b) => a.categoryName.compareTo(b.categoryName));
     } else {
       final userCountry = IpService().country?.toLowerCase();
       categories = List.of(all)
@@ -259,8 +262,9 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
   Widget build(BuildContext context) {
     super.build(context);
 
-    final categoriesAsync =
-        ref.watch(mobileLiveCategoriesProvider(widget.playlist));
+    final categoriesAsync = ref.watch(
+      mobileLiveCategoriesProvider(widget.playlist),
+    );
     final settings = ref.watch(mobileSettingsProvider);
     final layout = _layoutOf(context);
 
@@ -438,9 +442,7 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
           ),
         ),
         if (groups.favorites.isNotEmpty) ...[
-          _tvSection(
-            SectionTitle('Favoris', count: groups.favorites.length),
-          ),
+          _tvSection(SectionTitle('Favoris', count: groups.favorites.length)),
           // A wrapping grid rather than a horizontal shelf: every favourite is
           // reachable with up/down on the remote, nothing hides off-screen.
           SliverPadding(
@@ -452,23 +454,20 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
                 mainAxisSpacing: 16,
                 crossAxisSpacing: 16,
               ),
-              delegate: SliverChildBuilderDelegate(
-                (context, i) {
-                  final category = groups.favorites[i];
-                  return FavoriteGroupCard(
-                    key: ValueKey('fav-${category.categoryId}'),
-                    playlist: widget.playlist,
-                    category: category,
-                    width: double.infinity,
-                    height: double.infinity,
-                    nameLines: 2,
-                    autofocus: i == 0 && !_searchOpen,
-                    onPressed: () => _openGroup(category),
-                    onLongPress: () => _toggleFavoriteCategory(category),
-                  );
-                },
-                childCount: groups.favorites.length,
-              ),
+              delegate: SliverChildBuilderDelegate((context, i) {
+                final category = groups.favorites[i];
+                return FavoriteGroupCard(
+                  key: ValueKey('fav-${category.categoryId}'),
+                  playlist: widget.playlist,
+                  category: category,
+                  width: double.infinity,
+                  height: double.infinity,
+                  nameLines: 2,
+                  autofocus: i == 0 && !_searchOpen,
+                  onPressed: () => _openGroup(category),
+                  onLongPress: () => _toggleFavoriteCategory(category),
+                );
+              }, childCount: groups.favorites.length),
             ),
           ),
         ],
@@ -489,20 +488,16 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
                 mainAxisSpacing: 12,
                 crossAxisSpacing: 16,
               ),
-              delegate: SliverChildBuilderDelegate(
-                (context, i) {
-                  final category = groups.others[i];
-                  return TvGroupCard(
-                    key: ValueKey('live-cat-${category.categoryId}'),
-                    label: GroupLabel.parse(category.categoryName),
-                    autofocus:
-                        i == 0 && groups.favorites.isEmpty && !_searchOpen,
-                    onPressed: () => _openGroup(category),
-                    onLongPress: () => _toggleFavoriteCategory(category),
-                  );
-                },
-                childCount: groups.others.length,
-              ),
+              delegate: SliverChildBuilderDelegate((context, i) {
+                final category = groups.others[i];
+                return TvGroupCard(
+                  key: ValueKey('live-cat-${category.categoryId}'),
+                  label: GroupLabel.parse(category.categoryName),
+                  autofocus: i == 0 && groups.favorites.isEmpty && !_searchOpen,
+                  onPressed: () => _openGroup(category),
+                  onLongPress: () => _toggleFavoriteCategory(category),
+                );
+              }, childCount: groups.others.length),
             ),
           ),
       ],
@@ -510,9 +505,9 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
   }
 
   Widget _tvSection(Widget child, {double top = 24}) => SliverPadding(
-        padding: EdgeInsets.fromLTRB(_tvPadding.left, top, _tvPadding.right, 0),
-        sliver: SliverToBoxAdapter(child: child),
-      );
+    padding: EdgeInsets.fromLTRB(_tvPadding.left, top, _tvPadding.right, 0),
+    sliver: SliverToBoxAdapter(child: child),
+  );
 
   Widget _buildTvChannels(LiveTvUiState uiState) {
     final label = GroupLabel.parse(uiState.selectedCategory ?? '');
@@ -612,8 +607,8 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
                           builder: (context, value, _) {
                             final focused =
                                 value != null && channels.contains(value)
-                                    ? value
-                                    : channels.first;
+                                ? value
+                                : channels.first;
                             return NowPanel(
                               playlist: widget.playlist,
                               channel: focused,
@@ -624,7 +619,7 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
                                 // Hidden tabs stay mounted (IndexedStack).
                                 active:
                                     ref.watch(mobileDashboardIndexProvider) ==
-                                        0,
+                                    0,
                               ),
                             );
                           },
@@ -680,34 +675,38 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
   }
 
   Widget _northliveButton() => IconButton(
-        tooltip: 'NorthLive',
-        onPressed: _openNorthlive,
-        icon: const Icon(
-          Icons.satellite_alt_rounded,
-          color: AppColors.textSecondary,
-        ),
-      );
+    tooltip: 'NorthLive',
+    onPressed: _openNorthlive,
+    icon: const Icon(
+      Icons.satellite_alt_rounded,
+      color: AppColors.textSecondary,
+    ),
+  );
 
-  void _openNorthlive() {
-    Navigator.push(
+  Future<void> _openNorthlive() async {
+    // One preview at a time: the NorthLive screen has its own.
+    await _previewKey.currentState?.release();
+    if (!mounted) return;
+    await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => NorthliveScreen(playlist: widget.playlist),
       ),
     );
+    _previewKey.currentState?.resume();
   }
 
   Widget _refreshButton() => IconButton(
-        tooltip: 'Actualiser les chaînes',
-        onPressed: _isRefreshing ? null : _refreshChannels,
-        icon: _isRefreshing
-            ? const SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : const Icon(Icons.refresh, color: AppColors.textSecondary),
-      );
+    tooltip: 'Actualiser les chaînes',
+    onPressed: _isRefreshing ? null : _refreshChannels,
+    icon: _isRefreshing
+        ? const SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : const Icon(Icons.refresh, color: AppColors.textSecondary),
+  );
 
   Widget _buildStackGroups(_GroupLists groups) {
     return RefreshIndicator(
@@ -775,8 +774,10 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
               sliver: SliverToBoxAdapter(
                 child: Text(
                   'Appui long sur un groupe pour l’épingler en haut',
-                  style:
-                      AppTheme.body(fontSize: 14, color: AppColors.textMuted),
+                  style: AppTheme.body(
+                    fontSize: 14,
+                    color: AppColors.textMuted,
+                  ),
                 ),
               ),
             ),
@@ -787,11 +788,8 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
               padding: const EdgeInsets.fromLTRB(4, 0, 4, 24),
               sliver: SliverList.separated(
                 itemCount: groups.others.length,
-                separatorBuilder: (_, __) => const Divider(
-                  height: 1,
-                  indent: 12,
-                  endIndent: 12,
-                ),
+                separatorBuilder: (_, __) =>
+                    const Divider(height: 1, indent: 12, endIndent: 12),
                 itemBuilder: (context, i) {
                   final category = groups.others[i];
                   return GroupRow(
@@ -809,18 +807,17 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
   }
 
   Widget _favoritesFilterButton() => IconButton(
-        tooltip: _showFavoritesOnly
-            ? 'Toutes les chaînes'
-            : 'Chaînes favorites seulement',
-        onPressed: () =>
-            setState(() => _showFavoritesOnly = !_showFavoritesOnly),
-        icon: Icon(
-          _showFavoritesOnly ? Icons.star_rounded : Icons.star_outline_rounded,
-          color: _showFavoritesOnly
-              ? AppColors.textPrimary
-              : AppColors.textSecondary,
-        ),
-      );
+    tooltip: _showFavoritesOnly
+        ? 'Toutes les chaînes'
+        : 'Chaînes favorites seulement',
+    onPressed: () => setState(() => _showFavoritesOnly = !_showFavoritesOnly),
+    icon: Icon(
+      _showFavoritesOnly ? Icons.star_rounded : Icons.star_outline_rounded,
+      color: _showFavoritesOnly
+          ? AppColors.textPrimary
+          : AppColors.textSecondary,
+    ),
+  );
 
   Widget _buildStackChannels(LiveTvUiState uiState) {
     final label = GroupLabel.parse(uiState.selectedCategory ?? '');
@@ -875,11 +872,8 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
                 padding: const EdgeInsets.fromLTRB(4, 0, 4, 24),
                 sliver: SliverList.separated(
                   itemCount: channels.length,
-                  separatorBuilder: (_, __) => const Divider(
-                    height: 1,
-                    indent: 12,
-                    endIndent: 12,
-                  ),
+                  separatorBuilder: (_, __) =>
+                      const Divider(height: 1, indent: 12, endIndent: 12),
                   itemBuilder: (context, i) {
                     final channel = channels[i];
                     return ChannelRow(
@@ -916,37 +910,37 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
     final selectedName = uiState.selectedCategory ?? fallback?.categoryName;
 
     Widget row(model.Category category, {required bool favorite}) => GroupRow(
-          key: ValueKey('live-cat-${category.categoryId}'),
-          label: GroupLabel.parse(category.categoryName),
-          height: 56,
-          showChevron: false,
-          isFavorite: favorite,
-          selected: category.categoryId == selectedId,
-          onTap: () => _openGroup(category),
-          onLongPress: () => _toggleFavoriteCategory(category),
-        );
+      key: ValueKey('live-cat-${category.categoryId}'),
+      label: GroupLabel.parse(category.categoryName),
+      height: 56,
+      showChevron: false,
+      isFavorite: favorite,
+      selected: category.categoryId == selectedId,
+      onTap: () => _openGroup(category),
+      onLongPress: () => _toggleFavoriteCategory(category),
+    );
 
     Widget sectionLabel(String text, {int? count}) => Padding(
-          padding: const EdgeInsets.fromLTRB(12, 24, 12, 8),
-          child: Text.rich(
-            TextSpan(
-              text: text,
-              children: [
-                if (count != null)
-                  TextSpan(
-                    text: '  $count',
-                    style: const TextStyle(color: AppColors.textMuted),
-                  ),
-              ],
-            ),
-            style: AppTheme.body(
-              fontSize: 15,
-              fontWeight: FontWeight.w500,
-              color: AppColors.textSecondary,
-              fontFeatures: AppTheme.tabular,
-            ),
-          ),
-        );
+      padding: const EdgeInsets.fromLTRB(12, 24, 12, 8),
+      child: Text.rich(
+        TextSpan(
+          text: text,
+          children: [
+            if (count != null)
+              TextSpan(
+                text: '  $count',
+                style: const TextStyle(color: AppColors.textMuted),
+              ),
+          ],
+        ),
+        style: AppTheme.body(
+          fontSize: 15,
+          fontWeight: FontWeight.w500,
+          color: AppColors.textSecondary,
+          fontFeatures: AppTheme.tabular,
+        ),
+      ),
+    );
 
     final label = GroupLabel.parse(selectedName ?? '');
     final meta = label.meta(channelCount: _channelCount(selectedId));
@@ -1061,11 +1055,11 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
                           padding: const EdgeInsets.only(bottom: 24),
                           gridDelegate:
                               const SliverGridDelegateWithMaxCrossAxisExtent(
-                            maxCrossAxisExtent: 320,
-                            mainAxisExtent: 196,
-                            mainAxisSpacing: 16,
-                            crossAxisSpacing: 16,
-                          ),
+                                maxCrossAxisExtent: 320,
+                                mainAxisExtent: 196,
+                                mainAxisSpacing: 16,
+                                crossAxisSpacing: 16,
+                              ),
                           itemCount: channels.length,
                           itemBuilder: (context, i) {
                             final channel = channels[i];
@@ -1122,8 +1116,10 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
                 textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
                   hintText: hint,
-                  hintStyle:
-                      AppTheme.body(fontSize: 16, color: AppColors.textMuted),
+                  hintStyle: AppTheme.body(
+                    fontSize: 16,
+                    color: AppColors.textMuted,
+                  ),
                   filled: false,
                   border: InputBorder.none,
                   focusedBorder: InputBorder.none,
@@ -1188,8 +1184,9 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
     final playlist = widget.playlist;
 
     // Channels with forced deinterlacing use the lite player.
-    final forceDeinterlace =
-        settings.deinterlacedChannels.contains(channel.streamId);
+    final forceDeinterlace = settings.deinterlacedChannels.contains(
+      channel.streamId,
+    );
 
     // Free the preview's connection first: many subscriptions allow only one.
     await _previewKey.currentState?.release();
@@ -1300,8 +1297,9 @@ class _TvIconButton extends StatelessWidget {
                       Icon(
                         icon,
                         size: 20,
-                        color:
-                            lit ? AppColors.onFocus : AppColors.textSecondary,
+                        color: lit
+                            ? AppColors.onFocus
+                            : AppColors.textSecondary,
                       ),
                       const SizedBox(width: 8),
                       Text(
@@ -1309,23 +1307,23 @@ class _TvIconButton extends StatelessWidget {
                         style: AppTheme.body(
                           fontSize: 15,
                           fontWeight: FontWeight.w600,
-                          color:
-                              lit ? AppColors.onFocus : AppColors.textPrimary,
+                          color: lit
+                              ? AppColors.onFocus
+                              : AppColors.textPrimary,
                         ),
                       ),
                     ],
                   )
                 : busy
-                    ? const Padding(
-                        padding: EdgeInsets.all(10),
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Icon(
-                        icon,
-                        size: 22,
-                        color:
-                            lit ? AppColors.onFocus : AppColors.textSecondary,
-                      ),
+                ? const Padding(
+                    padding: EdgeInsets.all(10),
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Icon(
+                    icon,
+                    size: 22,
+                    color: lit ? AppColors.onFocus : AppColors.textSecondary,
+                  ),
           );
         },
       ),
