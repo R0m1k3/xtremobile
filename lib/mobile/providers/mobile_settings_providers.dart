@@ -24,10 +24,6 @@ class MobileSettings {
   /// Allow the built-in community XMLTV guides as the last EPG resort.
   final bool useCommunityEpg;
 
-  /// Address of the NorthLive catalogue (`server/northlive`), key included:
-  /// `http://192.168.1.16:8095/channels.json?key=…`. Empty = not set up.
-  final String northliveUrl;
-
   const MobileSettings({
     this.liveTvKeywords = const [],
     this.moviesKeywords = const [],
@@ -42,7 +38,6 @@ class MobileSettings {
     this.deinterlacedChannels = const [],
     this.xmltvUrl = '',
     this.useCommunityEpg = true,
-    this.northliveUrl = '',
   });
 
   MobileSettings copyWith({
@@ -59,7 +54,6 @@ class MobileSettings {
     List<String>? deinterlacedChannels,
     String? xmltvUrl,
     bool? useCommunityEpg,
-    String? northliveUrl,
   }) {
     return MobileSettings(
       liveTvKeywords: liveTvKeywords ?? this.liveTvKeywords,
@@ -75,7 +69,6 @@ class MobileSettings {
       deinterlacedChannels: deinterlacedChannels ?? this.deinterlacedChannels,
       xmltvUrl: xmltvUrl ?? this.xmltvUrl,
       useCommunityEpg: useCommunityEpg ?? this.useCommunityEpg,
-      northliveUrl: northliveUrl ?? this.northliveUrl,
     );
   }
 
@@ -143,8 +136,6 @@ class MobileSettingsNotifier extends StateNotifier<MobileSettings> {
     final xmltvUrl = _box?.get('xmltvUrl', defaultValue: '') as String?;
     final useCommunityEpg =
         _box?.get('useCommunityEpg', defaultValue: true) as bool?;
-    final northliveUrl =
-        _box?.get('northliveUrl', defaultValue: '') as String?;
 
     state = MobileSettings(
       liveTvKeywords: liveTv?.cast<String>() ?? [],
@@ -160,7 +151,6 @@ class MobileSettingsNotifier extends StateNotifier<MobileSettings> {
       deinterlacedChannels: deinterlacedChannels?.cast<String>() ?? [],
       xmltvUrl: xmltvUrl ?? '',
       useCommunityEpg: useCommunityEpg ?? true,
-      northliveUrl: northliveUrl ?? '',
     );
   }
 
@@ -218,12 +208,6 @@ class MobileSettingsNotifier extends StateNotifier<MobileSettings> {
     final trimmed = url.trim();
     state = state.copyWith(xmltvUrl: trimmed);
     _box?.put('xmltvUrl', trimmed);
-  }
-
-  void setNorthliveUrl(String url) {
-    final trimmed = url.trim();
-    state = state.copyWith(northliveUrl: trimmed);
-    _box?.put('northliveUrl', trimmed);
   }
 
   void toggleCommunityEpg(bool value) {

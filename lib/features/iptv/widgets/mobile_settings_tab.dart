@@ -212,31 +212,6 @@ class _MobileSettingsTabState extends ConsumerState<MobileSettingsTab> {
 
           const SizedBox(height: 24),
 
-          // === NORTHLIVE ===
-          _buildSectionHeader('NorthLive'),
-
-          _buildSettingItem(
-            icon: Icons.satellite_alt_rounded,
-            title: 'Serveur NorthLive',
-            subtitle: settings.northliveUrl.isEmpty
-                ? 'Adresse du catalogue (service server/northlive)'
-                : settings.northliveUrl,
-            value: settings.northliveUrl.isEmpty ? 'Ajouter' : 'Modifier',
-            onTap: () async {
-              final value = await showAppTextInput(
-                context,
-                title: 'Serveur NorthLive',
-                initialValue: settings.northliveUrl,
-                hint: 'http://192.168.1.16:8095/channels.json?key=…',
-                keyboardType: TextInputType.url,
-                confirmLabel: 'Sauvegarder',
-              );
-              if (value == null || !mounted) return;
-              ref.read(mobileSettingsProvider.notifier).setNorthliveUrl(value);
-            },
-          ),
-          const SizedBox(height: 24),
-
           // === FILTRES ===
           _buildSectionHeader('Filtres de Contenu'),
 

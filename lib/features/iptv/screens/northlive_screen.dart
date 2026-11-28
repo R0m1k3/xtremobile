@@ -11,8 +11,9 @@ import 'package:xtremobile/features/iptv/screens/native_player_screen.dart';
 import 'package:xtremobile/features/iptv/services/northlive_service.dart';
 import 'package:xtremobile/features/iptv/widgets/live_widgets.dart';
 
-/// NorthLive channels, grouped by country. Only streams the server found
-/// working are listed; tapping one opens the usual player.
+/// NorthLive channels, grouped by country. While the screen is open the app
+/// checks the channels in the background (the opened country first) and
+/// hides the ones whose streams are dead; tapping one opens the usual player.
 class NorthliveScreen extends ConsumerStatefulWidget {
   const NorthliveScreen({super.key, required this.playlist});
 
@@ -28,6 +29,41 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
 
   String? _group;
   bool _refreshing = false;
+  late final NorthliveHealthNotifier _health =
+      ref.read(northliveHealthProvider.notifier);
+
+  @override
+  void initState() {
+    super.initState();
+    ref.listenManual<AsyncValue<NorthliveCatalog>>(
+      northliveCatalogProvider,
+      (_, next) => _check(next.valueOrNull),
+      fireImmediately: true,
+    );
+  }
+
+  @override
+  void dispose() {
+    _health.stop();
+    super.dispose();
+  }
+
+  /// Background checks: every channel, the opened country's first.
+  void _check(NorthliveCatalog? c) {
+    if (c == null) return;
+    _health.check(
+      c.channels,
+      first: [
+        for (final ch in c.channels)
+          if (ch.group == _group) ch,
+      ],
+    );
+  }
+
+  void _open(String? group) {
+    setState(() => _group = group);
+    if (group != null) _check(ref.read(northliveCatalogProvider).valueOrNull);
+  }
 
   Future<void> _refresh() async {
     setState(() => _refreshing = true);
@@ -37,6 +73,7 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
 
   Future<void> _play(List<NorthliveChannel> group, int index) async {
     final channels = [for (final c in group) c.toChannel()];
+    _health.paused = true;
     await Navigator.push(
       context,
       MaterialPageRoute(
@@ -51,33 +88,32 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
         ),
       ),
     );
+    _health.paused = false;
   }
 
   @override
   Widget build(BuildContext context) {
     final catalog = ref.watch(northliveCatalogProvider);
+    final health = ref.watch(northliveHealthProvider);
+    bool visible(NorthliveChannel c) => health[c.streamId]?.alive != false;
     final tv = FormFactors.isTv;
     final body = catalog.when(
       skipLoadingOnRefresh: true,
       skipLoadingOnReload: true,
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (e, _) => _Message(
-        e is NorthliveNotConfigured
-            ? 'Réglez l\'adresse du serveur dans Réglages → NorthLive.'
-            : 'Serveur NorthLive injoignable.\n$e',
+        'NorthLive injoignable.\nVérifiez la connexion puis réessayez.',
       ),
       data: (c) {
-        if (c.channels.isEmpty) {
-          return const _Message(
-            'Aucune chaîne en ligne pour le moment.\n'
-            'Le serveur les vérifie toutes les 27 minutes.',
-          );
+        final groups = c.groups(visible);
+        if (groups.isEmpty) {
+          return const _Message('Aucune chaîne en ligne pour le moment.');
         }
         final group = _group == null
             ? null
-            : c.groups.where((g) => g.key == _group).firstOrNull;
+            : groups.where((g) => g.key == _group).firstOrNull;
         return group == null
-            ? _groups(c, tv)
+            ? _groups(c, groups, health, tv)
             : _channels(group.key, group.value, tv);
       },
     );
@@ -85,7 +121,7 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
     return PopScope(
       canPop: _group == null,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) setState(() => _group = null);
+        if (!didPop) _open(null);
       },
       child: Scaffold(
         backgroundColor: AppColors.background,
@@ -103,9 +139,7 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
           IconButton(
             tooltip: 'Retour',
             icon: const Icon(Icons.arrow_back),
-            onPressed: () => back
-                ? setState(() => _group = null)
-                : Navigator.maybePop(context),
+            onPressed: () => back ? _open(null) : Navigator.maybePop(context),
           ),
         Expanded(
           child: Row(
@@ -130,7 +164,7 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
             ],
           ),
         ),
-        // TV: the list renews itself every 27 minutes, no button to reach.
+        // TV: the list renews itself every day, no button to reach.
         if (!back && !tv)
           IconButton(
             tooltip: 'Actualiser',
@@ -147,11 +181,19 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
     );
   }
 
-  String _updated(NorthliveCatalog c) {
-    final t = c.generatedAt.toLocal();
-    final hh = t.hour.toString().padLeft(2, '0');
-    final mm = t.minute.toString().padLeft(2, '0');
-    return '${c.channels.length} chaînes · vérifiées à $hh:$mm';
+  /// « 812 chaînes · 340/929 vérifiées » until every channel is checked.
+  String _updated(
+    NorthliveCatalog c,
+    List<MapEntry<String, List<NorthliveChannel>>> groups,
+    Map<String, NorthliveHealth> health,
+  ) {
+    final shown = groups.fold<int>(0, (n, g) => n + g.value.length);
+    final checked = c.channels.where((ch) => health[ch.streamId] != null);
+    final done = checked.length;
+    final total = c.channels.length;
+    return done >= total
+        ? '$shown chaînes en ligne'
+        : '$shown chaînes · $done/$total vérifiées';
   }
 
   // ─── Groups (countries) ────────────────────────────────────────────────────
@@ -162,8 +204,13 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
         country: count == 1 ? '1 chaîne' : '$count chaînes',
       );
 
-  Widget _groups(NorthliveCatalog c, bool tv) {
-    final groups = c.groups;
+  Widget _groups(
+    NorthliveCatalog c,
+    List<MapEntry<String, List<NorthliveChannel>>> groups,
+    Map<String, NorthliveHealth> health,
+    bool tv,
+  ) {
+    final meta = _updated(c, groups, health);
     if (tv) {
       return CustomScrollView(
         clipBehavior: Clip.hardEdge,
@@ -171,7 +218,7 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
           SliverPadding(
             padding: _tvPadding.copyWith(bottom: 16),
             sliver: SliverToBoxAdapter(
-              child: _header('NorthLive', _updated(c), tv),
+              child: _header('NorthLive', meta, tv),
             ),
           ),
           SliverPadding(
@@ -190,7 +237,7 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
                     key: ValueKey('nl-group-${g.key}'),
                     label: _label(g.key, g.value.length),
                     autofocus: i == 0,
-                    onPressed: () => setState(() => _group = g.key),
+                    onPressed: () => _open(g.key),
                     onLongPress: () {},
                   );
                 },
@@ -213,7 +260,7 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           sliver: SliverToBoxAdapter(
             child: Text(
-              _updated(c),
+              meta,
               style: AppTheme.body(fontSize: 14, color: AppColors.textMuted),
             ),
           ),
@@ -227,7 +274,7 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
               return GroupRow(
                 key: ValueKey('nl-group-${g.key}'),
                 label: _label(g.key, g.value.length),
-                onTap: () => setState(() => _group = g.key),
+                onTap: () => _open(g.key),
                 onLongPress: () {},
               );
             },
@@ -288,7 +335,7 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
               onKeyEvent: (node, event) {
                 if (event is KeyDownEvent &&
                     event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-                  setState(() => _group = null);
+                  _open(null);
                   return KeyEventResult.handled;
                 }
                 return KeyEventResult.ignored;
