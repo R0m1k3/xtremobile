@@ -7,6 +7,7 @@ import 'package:xtremobile/core/theme/app_theme.dart';
 import 'package:xtremobile/core/utils/form_factor.dart';
 import 'package:xtremobile/features/iptv/screens/native_player_screen.dart';
 import 'package:xtremobile/features/iptv/services/northlive_service.dart';
+import 'package:xtremobile/features/iptv/services/sport_service.dart';
 import 'package:xtremobile/features/iptv/widgets/channel_preview.dart';
 import 'package:xtremobile/features/iptv/widgets/live_widgets.dart';
 
@@ -15,8 +16,16 @@ import 'package:xtremobile/features/iptv/widgets/live_widgets.dart';
 ///
 /// Only channels found alive are listed. While the screen is open the app
 /// checks the others in the background; they appear as they pass.
+///
+/// [sport]: the same screen for the Sport channels (gtazero.click).
 class NorthliveScreen extends ConsumerStatefulWidget {
-  const NorthliveScreen({super.key, required this.playlist});
+  const NorthliveScreen({
+    super.key,
+    required this.playlist,
+    this.sport = false,
+  });
+
+  final bool sport;
 
   /// The current Xtream playlist: the player needs one, NorthLive ignores it.
   final PlaylistConfig playlist;
@@ -35,9 +44,18 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
   );
   bool _refreshing = false;
 
+  /// Sport: a fixed list, nothing to download.
+  late final _sportCatalog = AsyncData(
+    NorthliveCatalog(channels: sportChannels, fetchedAt: DateTime.now()),
+  );
+
   @override
   void initState() {
     super.initState();
+    if (widget.sport) {
+      _health.check(sportChannels);
+      return;
+    }
     ref.listenManual<AsyncValue<NorthliveCatalog>>(northliveCatalogProvider, (
       _,
       next,
@@ -85,7 +103,9 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final catalog = ref.watch(northliveCatalogProvider);
+    final AsyncValue<NorthliveCatalog> catalog = widget.sport
+        ? _sportCatalog
+        : ref.watch(northliveCatalogProvider);
     final health = ref.watch(northliveHealthProvider);
     final tv = FormFactors.isTv;
 
@@ -101,11 +121,13 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
           for (final ch in c.channels)
             if (health[ch.streamId]?.alive == true) ch.toChannel(),
         ];
-        final done =
-            c.channels.where((ch) => health[ch.streamId] != null).length;
+        final done = c.channels
+            .where((ch) => health[ch.streamId] != null)
+            .length;
         final checking = done < c.channels.length;
-        final count =
-            channels.length == 1 ? '1 chaîne' : '${channels.length} chaînes';
+        final count = channels.length == 1
+            ? '1 chaîne'
+            : '${channels.length} chaînes';
         final meta = checking
             ? '$count · vérification $done/${c.channels.length}'
             : count;
@@ -117,8 +139,8 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
                 busy: checking,
               )
             : tv
-                ? _tvContent(channels)
-                : _list(channels, tv: false);
+            ? _tvContent(channels)
+            : _list(channels, tv: false);
         return tv
             ? Padding(
                 padding: _tvPadding,
@@ -163,7 +185,7 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
           child: Row(
             children: [
               Text(
-                'NorthLive',
+                widget.sport ? 'Sport' : 'NorthLive',
                 style: AppTheme.display(fontSize: tv ? 28 : 24),
               ),
               const SizedBox(width: 16),
@@ -183,7 +205,7 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
           ),
         ),
         // TV: the list renews itself every day, no button to reach.
-        if (!tv)
+        if (!tv && !widget.sport)
           IconButton(
             tooltip: 'Actualiser',
             onPressed: _refreshing ? null : _refresh,
@@ -245,7 +267,8 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
             child: ValueListenableBuilder<model.Channel?>(
               valueListenable: _focused,
               builder: (context, value, _) {
-                final focused = value != null &&
+                final focused =
+                    value != null &&
                         channels.any((c) => c.streamId == value.streamId)
                     ? value
                     : channels.first;

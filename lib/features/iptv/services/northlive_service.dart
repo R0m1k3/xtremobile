@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:xtremobile/core/models/iptv_models.dart' as model;
+import 'package:xtremobile/features/iptv/services/sport_service.dart';
 
 /// NorthLive channels, fetched by the app itself (no server to install).
 ///
@@ -24,11 +25,21 @@ const northlivePrefix = 'northlive:';
 
 bool isNorthliveId(String streamId) => streamId.startsWith(northlivePrefix);
 
+/// NorthLive or Sport: an address with a token, asked for at play time
+/// ([NorthliveCatalogNotifier.play]), no Xtream EPG.
+bool isTokenedId(String streamId) =>
+    isNorthliveId(streamId) || isSportId(streamId);
+
 const _webflix = 'https://webflix.life';
 const _north = 'https://northlive.lol';
 const northliveUserAgent =
     'Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 '
     '(KHTML, like Gecko) Chrome/126.0 Safari/537.36';
+
+const northliveHeaders = {
+  'User-Agent': northliveUserAgent,
+  'Referer': 'https://northlive.lol/',
+};
 
 /// An address to play, with its token's end.
 class NorthlivePlay {
@@ -36,9 +47,13 @@ class NorthlivePlay {
     required this.url,
     required this.server,
     this.expiresAt,
+    this.headers = northliveHeaders,
   });
 
   final String url;
+
+  /// Headers the stream's server asks for.
+  final Map<String, String> headers;
 
   /// Server (variant) slug that answered.
   final String server;
@@ -64,7 +79,8 @@ class NorthliveChannel {
       ? id.substring(northlivePrefix.length)
       : id;
 
-  String get streamId => '$northlivePrefix$slug';
+  /// `northlive:<slug>`, or the id itself for Sport channels (`sport:H1`).
+  String get streamId => isSportId(id) ? id : '$northlivePrefix$slug';
 
   /// Group shown in the app: the country, or « International ».
   String get group => country.isEmpty ? 'International' : country;
@@ -328,8 +344,12 @@ class NorthliveClient {
 
   /// Media playlist behind [url] (the first variant of a master playlist):
   /// its address and text, or null when it does not answer.
-  Future<(String, String)?> _media(String url, {bool urgent = false}) async {
-    final r = await _get(url, headers: {'Referer': '$_north/'}, urgent: urgent);
+  Future<(String, String)?> _media(
+    String url, {
+    bool urgent = false,
+    String referer = '$_north/',
+  }) async {
+    final r = await _get(url, headers: {'Referer': referer}, urgent: urgent);
     final text = r?.statusCode == 200 ? (r!.data ?? '').trimLeft() : '';
     if (!text.startsWith('#EXTM3U')) return null;
     if (!text.contains('#EXT-X-STREAM-INF')) return (url, text);
@@ -342,11 +362,7 @@ class NorthliveClient {
         );
     if (variant.isEmpty) return null;
     final vUrl = r!.realUri.resolve(variant).toString();
-    final v = await _get(
-      vUrl,
-      headers: {'Referer': '$_north/'},
-      urgent: urgent,
-    );
+    final v = await _get(vUrl, headers: {'Referer': referer}, urgent: urgent);
     final vt = v?.statusCode == 200 ? (v!.data ?? '').trimLeft() : '';
     return vt.startsWith('#EXTM3U') ? (vUrl, vt) : null;
   }
@@ -370,14 +386,15 @@ class NorthliveClient {
     String url, {
     bool urgent = false,
     bool stable = false,
+    String referer = '$_north/',
   }) async {
-    final first = await _media(url, urgent: urgent);
+    final first = await _media(url, urgent: urgent, referer: referer);
     if (first == null || !_isLive(first.$2)) return false;
     if (!stable) return true;
     await Future<void>.delayed(const Duration(seconds: 6));
     final again = await _get(
       first.$1,
-      headers: {'Referer': '$_north/'},
+      headers: {'Referer': referer},
       urgent: urgent,
     );
     final text = again?.statusCode == 200 ? (again!.data ?? '') : '';
@@ -533,12 +550,9 @@ class NorthliveCatalogNotifier extends AsyncNotifier<NorthliveCatalog> {
   /// A new address for [streamId] (the player calls it at start, on every
   /// token renewal, and with a higher [serverIndex] after a cut).
   Future<NorthlivePlay?> play(String streamId, {int serverIndex = 0}) async {
-    final slug = streamId.startsWith(northlivePrefix)
-        ? streamId.substring(northlivePrefix.length)
-        : streamId;
     final health = ref.read(northliveHealthProvider.notifier);
-    final play = await NorthliveClient.instance.resolve(
-      slug,
+    final play = await resolveTokened(
+      streamId,
       preferred: health.serverOf(streamId),
       skip: serverIndex,
       urgent: true,
@@ -679,8 +693,7 @@ class NorthliveHealthNotifier extends Notifier<Map<String, NorthliveHealth>> {
     while (_active && !_paused && _running < _workers && _queue.isNotEmpty) {
       final c = _queue.removeAt(0);
       _running++;
-      NorthliveClient.instance
-          .resolve(c.slug, preferred: serverOf(c.streamId), stable: true)
+      resolveTokened(c.streamId, preferred: serverOf(c.streamId), stable: true)
           .then((play) => record(c.streamId, play))
           .catchError((Object e) => debugPrint('NorthLive: check $e'))
           .whenComplete(() {
@@ -695,3 +708,32 @@ final northliveHealthProvider =
     NotifierProvider<NorthliveHealthNotifier, Map<String, NorthliveHealth>>(
       NorthliveHealthNotifier.new,
     );
+
+/// A live address for a NorthLive (`northlive:slug`) or Sport (`sport:H1`)
+/// channel; null when none plays.
+Future<NorthlivePlay?> resolveTokened(
+  String streamId, {
+  String? preferred,
+  int skip = 0,
+  bool urgent = false,
+  bool stable = false,
+}) {
+  if (isSportId(streamId)) {
+    return SportClient.instance.resolve(
+      streamId,
+      skip: skip,
+      urgent: urgent,
+      stable: stable,
+    );
+  }
+  final slug = streamId.startsWith(northlivePrefix)
+      ? streamId.substring(northlivePrefix.length)
+      : streamId;
+  return NorthliveClient.instance.resolve(
+    slug,
+    preferred: preferred,
+    skip: skip,
+    urgent: urgent,
+    stable: stable,
+  );
+}

@@ -504,8 +504,9 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
             _reconnectLabel.value = null;
             // Smooth Loading: Hide loading screen AFTER playback actually starts
             // Faster hide for Live TV
-            final hideDelay =
-                widget.streamType == model.StreamType.live ? 300 : 1000;
+            final hideDelay = widget.streamType == model.StreamType.live
+                ? 300
+                : 1000;
             Future.delayed(Duration(milliseconds: hideDelay), () {
               if (mounted && _isPlaying) {
                 setState(() => _isLoading = false);
@@ -737,7 +738,8 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     // interruptions (notification shade, incoming-call banner, permission
     // dialog, split-screen resize). Treating it as "backgrounded" killed
     // playback every time the user swiped the shade down.
-    final isBackgrounded = state == AppLifecycleState.paused ||
+    final isBackgrounded =
+        state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached;
     if (!isBackgrounded) return;
@@ -1106,8 +1108,9 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
 
       // Si le player joue et la position avance : tout va bien, reset
       if (_isPlaying && _lastPositionChangeTime != null) {
-        final stallSecs =
-            DateTime.now().difference(_lastPositionChangeTime!).inSeconds;
+        final stallSecs = DateTime.now()
+            .difference(_lastPositionChangeTime!)
+            .inSeconds;
         if (stallSecs < 5) return; // Position avance normalement
       }
 
@@ -1150,9 +1153,9 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
       // mpv's first request skips resolution and the TCP/TLS handshake.
       // Capped hard: playback must never wait more than a moment on this.
       await _xtreamService!.prewarmHost().timeout(
-            const Duration(milliseconds: 1500),
-            onTimeout: () {},
-          );
+        const Duration(milliseconds: 1500),
+        onTimeout: () {},
+      );
 
       await _loadStream();
     } catch (e) {
@@ -1217,7 +1220,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
       // ... (rest of _loadStream logic: get url, open player)
       // Build stream URL based on type
       String streamUrl;
-      var httpHeaders = const {'User-Agent': 'XtremFlow/1.0'};
+      Map<String, String> httpHeaders = const {'User-Agent': 'XtremFlow/1.0'};
 
       if (widget.northlive) {
         final server = await ref
@@ -1232,10 +1235,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
         streamUrl = server.url;
         _northliveOpenedAt = DateTime.now();
         _northliveLast = Duration.zero;
-        httpHeaders = const {
-          'User-Agent': northliveUserAgent,
-          'Referer': 'https://northlive.lol/',
-        };
+        httpHeaders = server.headers;
         _scheduleTokenRenewal(server.expiresAt);
       } else if (widget.streamType == model.StreamType.live) {
         streamUrl = _xtreamService!.getLiveStreamUrl(currentStreamId);
@@ -1373,7 +1373,8 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     final count = widget.channels!.length;
     final index = ((_currentIndex + delta) % count + count) % count;
     final now = DateTime.now();
-    final rapid = _lastZapAt != null &&
+    final rapid =
+        _lastZapAt != null &&
         now.difference(_lastZapAt!) < const Duration(milliseconds: 400);
     _lastZapAt = now;
     if (!rapid && !(_zapTimer?.isActive ?? false)) {
@@ -1468,7 +1469,8 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_channelListScrollController.hasClients) return;
       const itemHeight = ChannelListPlate.itemExtent;
-      final offset = (_currentIndex * itemHeight) -
+      final offset =
+          (_currentIndex * itemHeight) -
           (_channelListScrollController.position.viewportDimension / 2) +
           (itemHeight / 2);
       _channelListScrollController.animateTo(
@@ -1599,7 +1601,8 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     }
     final se = 'S${widget.season} · É${widget.episodeNum}';
     final episodeTitle = _currentEpisode?.title.trim() ?? '';
-    final meaningful = episodeTitle.isNotEmpty &&
+    final meaningful =
+        episodeTitle.isNotEmpty &&
         !episodeTitle.toLowerCase().contains(series.toLowerCase()) &&
         !RegExp(
           r'^(episode|épisode|ep\.?|e)\s*\d+$',
@@ -2041,16 +2044,14 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
   /// Buttons separated by 10 dp: the lit halo (8 dp, ×1.06) stays clear of
   /// its neighbours.
   static List<Widget> _spaced(List<Widget> items) => [
-        for (var i = 0; i < items.length; i++) ...[
-          if (i > 0 &&
-              items[i] is! OsdSeparator &&
-              items[i - 1] is! OsdSeparator)
-            const SizedBox(width: 10),
-          if (items[i] is OsdSeparator) const SizedBox(width: 6),
-          items[i],
-          if (items[i] is OsdSeparator) const SizedBox(width: 6),
-        ],
-      ];
+    for (var i = 0; i < items.length; i++) ...[
+      if (i > 0 && items[i] is! OsdSeparator && items[i - 1] is! OsdSeparator)
+        const SizedBox(width: 10),
+      if (items[i] is OsdSeparator) const SizedBox(width: 6),
+      items[i],
+      if (items[i] is OsdSeparator) const SizedBox(width: 6),
+    ],
+  ];
 
   List<Widget> _buildTvOsd(String aspectMode) {
     if (!_showControls) return const [];
@@ -2240,7 +2241,8 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
                           OsdButton(
                             key: const ValueKey('osd-next-episode'),
                             icon: Icons.skip_next_rounded,
-                            label: 'Épisode suivant · '
+                            label:
+                                'Épisode suivant · '
                                 'S${nextEpisode.season} É${nextEpisode.episodeNum}',
                             onPressed: _playNextEpisode,
                             onFocus: _resetControlsTimer,
@@ -2272,7 +2274,8 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
       topTitle = _channelNumber.isEmpty ? name : '$_channelNumber · $name';
     } else {
       final (title, _) = _vodTitles;
-      topTitle = widget.streamType == model.StreamType.series &&
+      topTitle =
+          widget.streamType == model.StreamType.series &&
               widget.season != null &&
               widget.episodeNum != null &&
               (widget.seriesName?.isNotEmpty ?? false)
@@ -2640,10 +2643,10 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
   }
 
   static String _formatLabel(String mode) => switch (mode) {
-        'cover' => 'Zoom',
-        'fill' => 'Étirer',
-        _ => 'Original',
-      };
+    'cover' => 'Zoom',
+    'fill' => 'Étirer',
+    _ => 'Original',
+  };
 
   /// Original → Zoom → Étirer. [announce]: a toast says the new format (key
   /// A / 1, touch); on TV the lit button already shows it.
@@ -2706,7 +2709,7 @@ class _StatsOverlayWidgetState extends ConsumerState<StatsOverlayWidget> {
       hw = (await platform?.getProperty('hwdec-current') as String?) ?? '';
       cache =
           (await platform?.getProperty('demuxer-cache-duration') as String?) ??
-              '';
+          '';
       fps = (await platform?.getProperty('container-fps') as String?) ?? '';
     } catch (_) {}
     if (!mounted) return;
@@ -2715,12 +2718,13 @@ class _StatsOverlayWidgetState extends ConsumerState<StatsOverlayWidget> {
     final decoder = hw.isNotEmpty && hw != 'no'
         ? '$hw (matériel)'
         : codec == null || codec.isEmpty
-            ? 'logiciel'
-            : 'logiciel · $codec';
+        ? 'logiciel'
+        : 'logiciel · $codec';
 
     final cacheSecs = double.tryParse(cache);
     final ahead = state.buffer - state.position;
-    final seconds = cacheSecs ??
+    final seconds =
+        cacheSecs ??
         (ahead > Duration.zero ? ahead.inMilliseconds / 1000 : 0.0);
     final buffer = '${seconds.toStringAsFixed(1).replaceAll('.', ',')} s';
 

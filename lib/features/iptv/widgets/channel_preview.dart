@@ -116,9 +116,9 @@ class ChannelPreviewState extends ConsumerState<ChannelPreview>
     if (!mounted || !_shouldPlay) return;
     final streamId = widget.channel.streamId;
     try {
-      final northlive = isNorthliveId(streamId);
+      final northlive = isTokenedId(streamId);
       String url;
-      var headers = const {'User-Agent': 'XtremFlow/1.0'};
+      Map<String, String> headers = const {'User-Agent': 'XtremFlow/1.0'};
       if (northlive) {
         // A tokened address first (0.5-1.5 s); a channel without one is
         // marked dead by play() and leaves the list.
@@ -130,10 +130,7 @@ class ChannelPreviewState extends ConsumerState<ChannelPreview>
         }
         if (play == null) throw Exception('NorthLive: no live server');
         url = play.url;
-        headers = const {
-          'User-Agent': northliveUserAgent,
-          'Referer': 'https://northlive.lol/',
-        };
+        headers = play.headers;
       } else {
         final service = await ref.read(
           mobileXtreamServiceProvider(widget.playlist).future,
@@ -213,7 +210,7 @@ class ChannelPreviewState extends ConsumerState<ChannelPreview>
             setState(() => _failed = true);
             // A NorthLive stream that does not play leaves the list.
             final id = _openedId;
-            if (id != null && isNorthliveId(id)) {
+            if (id != null && isTokenedId(id)) {
               ref.read(northliveHealthProvider.notifier).record(id, null);
             }
           }
