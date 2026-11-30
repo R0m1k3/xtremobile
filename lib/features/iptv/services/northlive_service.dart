@@ -36,9 +36,15 @@ const northliveUserAgent =
     'Mozilla/5.0 (Linux; Android 11) AppleWebKit/537.36 '
     '(KHTML, like Gecko) Chrome/126.0 Safari/537.36';
 
+/// Headers of the NorthLive player page's own requests. Since 30/11/2026 its
+/// proxy (`tv_proxy.php`) answers 403 without the `Sec-Fetch-*` headers a
+/// browser sends.
 const northliveHeaders = {
   'User-Agent': northliveUserAgent,
   'Referer': 'https://northlive.lol/',
+  'Sec-Fetch-Site': 'same-origin',
+  'Sec-Fetch-Mode': 'cors',
+  'Sec-Fetch-Dest': 'empty',
 };
 
 /// An address to play, with its token's end.
@@ -347,9 +353,9 @@ class NorthliveClient {
   Future<(String, String)?> _media(
     String url, {
     bool urgent = false,
-    String referer = '$_north/',
+    Map<String, String> headers = northliveHeaders,
   }) async {
-    final r = await _get(url, headers: {'Referer': referer}, urgent: urgent);
+    final r = await _get(url, headers: headers, urgent: urgent);
     final text = r?.statusCode == 200 ? (r!.data ?? '').trimLeft() : '';
     if (!text.startsWith('#EXTM3U')) return null;
     if (!text.contains('#EXT-X-STREAM-INF')) return (url, text);
@@ -362,7 +368,7 @@ class NorthliveClient {
         );
     if (variant.isEmpty) return null;
     final vUrl = r!.realUri.resolve(variant).toString();
-    final v = await _get(vUrl, headers: {'Referer': referer}, urgent: urgent);
+    final v = await _get(vUrl, headers: headers, urgent: urgent);
     final vt = v?.statusCode == 200 ? (v!.data ?? '').trimLeft() : '';
     return vt.startsWith('#EXTM3U') ? (vUrl, vt) : null;
   }
@@ -386,15 +392,15 @@ class NorthliveClient {
     String url, {
     bool urgent = false,
     bool stable = false,
-    String referer = '$_north/',
+    Map<String, String> headers = northliveHeaders,
   }) async {
-    final first = await _media(url, urgent: urgent, referer: referer);
+    final first = await _media(url, urgent: urgent, headers: headers);
     if (first == null || !_isLive(first.$2)) return false;
     if (!stable) return true;
     await Future<void>.delayed(const Duration(seconds: 6));
     final again = await _get(
       first.$1,
-      headers: {'Referer': referer},
+      headers: headers,
       urgent: urgent,
     );
     final text = again?.statusCode == 200 ? (again!.data ?? '') : '';
@@ -605,7 +611,7 @@ class NorthliveHealthNotifier extends Notifier<Map<String, NorthliveHealth>> {
 
   Future<void> _load() async {
     final box = await _box();
-    final raw = box.get('health2');
+    final raw = box.get('health3');
     if (raw is! String) return;
     try {
       final d = jsonDecode(raw) as Map<String, dynamic>;
@@ -628,7 +634,7 @@ class NorthliveHealthNotifier extends Notifier<Map<String, NorthliveHealth>> {
     _saveTimer = Timer(const Duration(seconds: 3), () async {
       final box = await _box();
       await box.put(
-        'health2',
+        'health3',
         jsonEncode({
           for (final e in state.entries)
             e.key: {
