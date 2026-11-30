@@ -130,7 +130,7 @@ class SportClient {
         url,
         urgent: urgent,
         stable: stable,
-        referer: _refererCdn,
+        headers: sportHeaders,
       );
       if (!live) continue;
       final end = int.tryParse(Uri.parse(url).queryParameters['e'] ?? '');
