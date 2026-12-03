@@ -405,12 +405,6 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
                       label: 'NorthLive',
                       onPressed: _openNorthlive,
                     ),
-                    const SizedBox(width: 12),
-                    _TvIconButton(
-                      icon: Icons.sports_soccer_rounded,
-                      label: 'Sport',
-                      onPressed: () => _openNorthlive(sport: true),
-                    ),
                     const Spacer(),
                     const RemoteHint(
                       before: 'Maintenir',
@@ -668,24 +662,14 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
         ),
       );
 
-  Widget _sportButton() => IconButton(
-        tooltip: 'Sport',
-        onPressed: () => _openNorthlive(sport: true),
-        icon: const Icon(
-          Icons.sports_soccer_rounded,
-          color: AppColors.textSecondary,
-        ),
-      );
-
-  Future<void> _openNorthlive({bool sport = false}) async {
+  Future<void> _openNorthlive() async {
     // One preview at a time: the NorthLive screen has its own.
     await _previewKey.currentState?.release();
     if (!mounted) return;
     await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) =>
-            NorthliveScreen(playlist: widget.playlist, sport: sport),
+        builder: (_) => NorthliveScreen(playlist: widget.playlist),
       ),
     );
     _previewKey.currentState?.resume();
@@ -714,7 +698,7 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
         slivers: [
           _largeTitleBar(
             'Direct',
-            actions: [_northliveButton(), _sportButton(), _refreshButton()],
+            actions: [_northliveButton(), _refreshButton()],
           ),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
@@ -966,7 +950,6 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
                               ),
                             ),
                             _northliveButton(),
-                            _sportButton(),
                             _refreshButton(),
                           ],
                         ),

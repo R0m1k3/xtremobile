@@ -6,7 +6,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:xtremobile/core/models/iptv_models.dart' as model;
-import 'package:xtremobile/features/iptv/services/sport_service.dart';
 
 /// NorthLive channels, fetched by the app itself (no server to install).
 ///
@@ -25,10 +24,9 @@ const northlivePrefix = 'northlive:';
 
 bool isNorthliveId(String streamId) => streamId.startsWith(northlivePrefix);
 
-/// NorthLive or Sport: an address with a token, asked for at play time
+/// NorthLive: an address with a token, asked for at play time
 /// ([NorthliveCatalogNotifier.play]), no Xtream EPG.
-bool isTokenedId(String streamId) =>
-    isNorthliveId(streamId) || isSportId(streamId);
+bool isTokenedId(String streamId) => isNorthliveId(streamId);
 
 const _webflix = 'https://webflix.life';
 const _north = 'https://northlive.lol';
@@ -85,8 +83,8 @@ class NorthliveChannel {
       ? id.substring(northlivePrefix.length)
       : id;
 
-  /// `northlive:<slug>`, or the id itself for Sport channels (`sport:H1`).
-  String get streamId => isSportId(id) ? id : '$northlivePrefix$slug';
+  /// `northlive:<slug>`.
+  String get streamId => '$northlivePrefix$slug';
 
   /// Group shown in the app: the country, or « International ».
   String get group => country.isEmpty ? 'International' : country;
@@ -715,8 +713,8 @@ final northliveHealthProvider =
       NorthliveHealthNotifier.new,
     );
 
-/// A live address for a NorthLive (`northlive:slug`) or Sport (`sport:H1`)
-/// channel; null when none plays.
+/// A live address for a NorthLive channel (`northlive:slug`); null when none
+/// plays.
 Future<NorthlivePlay?> resolveTokened(
   String streamId, {
   String? preferred,
@@ -724,14 +722,6 @@ Future<NorthlivePlay?> resolveTokened(
   bool urgent = false,
   bool stable = false,
 }) {
-  if (isSportId(streamId)) {
-    return SportClient.instance.resolve(
-      streamId,
-      skip: skip,
-      urgent: urgent,
-      stable: stable,
-    );
-  }
   final slug = streamId.startsWith(northlivePrefix)
       ? streamId.substring(northlivePrefix.length)
       : streamId;

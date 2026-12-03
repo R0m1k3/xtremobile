@@ -7,7 +7,6 @@ import 'package:xtremobile/core/theme/app_theme.dart';
 import 'package:xtremobile/core/utils/form_factor.dart';
 import 'package:xtremobile/features/iptv/screens/native_player_screen.dart';
 import 'package:xtremobile/features/iptv/services/northlive_service.dart';
-import 'package:xtremobile/features/iptv/services/sport_service.dart';
 import 'package:xtremobile/features/iptv/widgets/channel_preview.dart';
 import 'package:xtremobile/features/iptv/widgets/live_widgets.dart';
 
@@ -16,16 +15,8 @@ import 'package:xtremobile/features/iptv/widgets/live_widgets.dart';
 ///
 /// Only channels found alive are listed. While the screen is open the app
 /// checks the others in the background; they appear as they pass.
-///
-/// [sport]: the same screen for the Sport channels (gtazero.click).
 class NorthliveScreen extends ConsumerStatefulWidget {
-  const NorthliveScreen({
-    super.key,
-    required this.playlist,
-    this.sport = false,
-  });
-
-  final bool sport;
+  const NorthliveScreen({super.key, required this.playlist});
 
   /// The current Xtream playlist: the player needs one, NorthLive ignores it.
   final PlaylistConfig playlist;
@@ -44,18 +35,9 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
   );
   bool _refreshing = false;
 
-  /// Sport: a fixed list, nothing to download.
-  late final _sportCatalog = AsyncData(
-    NorthliveCatalog(channels: sportChannels, fetchedAt: DateTime.now()),
-  );
-
   @override
   void initState() {
     super.initState();
-    if (widget.sport) {
-      _health.check(sportChannels);
-      return;
-    }
     ref.listenManual<AsyncValue<NorthliveCatalog>>(northliveCatalogProvider, (
       _,
       next,
@@ -103,9 +85,7 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final AsyncValue<NorthliveCatalog> catalog = widget.sport
-        ? _sportCatalog
-        : ref.watch(northliveCatalogProvider);
+    final catalog = ref.watch(northliveCatalogProvider);
     final health = ref.watch(northliveHealthProvider);
     final tv = FormFactors.isTv;
 
@@ -185,7 +165,7 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
           child: Row(
             children: [
               Text(
-                widget.sport ? 'Sport' : 'NorthLive',
+                'NorthLive',
                 style: AppTheme.display(fontSize: tv ? 28 : 24),
               ),
               const SizedBox(width: 16),
@@ -205,7 +185,7 @@ class _NorthliveScreenState extends ConsumerState<NorthliveScreen> {
           ),
         ),
         // TV: the list renews itself every day, no button to reach.
-        if (!tv && !widget.sport)
+        if (!tv)
           IconButton(
             tooltip: 'Actualiser',
             onPressed: _refreshing ? null : _refresh,
