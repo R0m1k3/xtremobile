@@ -1,16 +1,25 @@
-/// A provider group name split into its country prefix and its own name:
-/// `FR | Sport` → country `France`, name `Sport`. The prefix is written out
-/// once, quietly, under the name instead of repeated as a code on every card.
+/// A provider group name split into its country prefix, its own name and its
+/// quality tags: `FR| CANAL+ LIVE ᴿᴬᵂ` → country `France`, name
+/// `CANAL+ LIVE`, tags `RAW`. The prefix is written out once, quietly, under
+/// the name instead of repeated as a code on every card.
 class GroupLabel {
-  const GroupLabel({required this.name, this.country});
+  const GroupLabel({required this.name, this.country, this.tags = const []});
 
   final String name;
 
   /// Country (or language) in plain words, `null` when the group has none.
   final String? country;
 
+  /// Quality marks the provider wrote in superscript (`RAW`, `VIP RAW`,
+  /// `4K 3840P`), turned into plain capitals so every font shows them.
+  final List<String> tags;
+
+  /// The country we live in: its groups come first everywhere.
+  static const String home = 'France';
+
   static const Map<String, String> _countries = {
     'FR': 'France',
+    'FRA': 'France',
     'BE': 'Belgique',
     'CH': 'Suisse',
     'LU': 'Luxembourg',
@@ -18,11 +27,13 @@ class GroupLabel {
     'QC': 'Québec',
     'UK': 'Royaume-Uni',
     'GB': 'Royaume-Uni',
+    'IE': 'Irlande',
     'US': 'États-Unis',
     'USA': 'États-Unis',
     'EN': 'Anglais',
     'ES': 'Espagne',
     'DE': 'Allemagne',
+    'AT': 'Autriche',
     'IT': 'Italie',
     'PT': 'Portugal',
     'NL': 'Pays-Bas',
@@ -37,50 +48,302 @@ class GroupLabel {
     'AFR': 'Afrique',
     'BR': 'Brésil',
     'IN': 'Inde',
+    'PK': 'Pakistan',
+    'BN': 'Bengali',
     'AL': 'Albanie',
     'GR': 'Grèce',
+    'CY': 'Chypre',
+    'MT': 'Malte',
     'SE': 'Suède',
     'NO': 'Norvège',
     'DK': 'Danemark',
     'FI': 'Finlande',
+    'IS': 'Islande',
     'RU': 'Russie',
     'UA': 'Ukraine',
-    'MX': 'Mexique',
-    'LAT': 'Amérique latine',
+    'LV': 'Lettonie',
+    'LT': 'Lituanie',
+    'HU': 'Hongrie',
+    'CZ': 'Tchéquie',
+    'BG': 'Bulgarie',
+    'HR': 'Croatie',
+    'SI': 'Slovénie',
+    'SR': 'Serbie',
+    'RS': 'Serbie',
+    'BH': 'Bosnie',
+    'BA': 'Bosnie',
+    'MK': 'Macédoine du Nord',
+    'CG': 'Monténégro',
+    'ME': 'Monténégro',
+    'EX': 'Ex-Yougoslavie',
     'EXYU': 'Ex-Yougoslavie',
+    'IL': 'Israël',
+    'IR': 'Iran',
+    'KU': 'Kurde',
+    'AG': 'Afghanistan',
+    'GE': 'Géorgie',
+    'AM': 'Arménie',
+    'AZ': 'Azerbaïdjan',
+    'KZ': 'Kazakhstan',
+    'UZ': 'Ouzbékistan',
+    'AU': 'Australie',
+    'NZ': 'Nouvelle-Zélande',
+    'MX': 'Mexique',
+    'LA': 'Amérique latine',
+    'LAT': 'Amérique latine',
+    'BO': 'Bolivie',
+    'CR': 'Costa Rica',
+    'VE': 'Venezuela',
+    'SU': 'Suriname',
+    'SO': 'Somalie',
+    'ASIA': 'Asie',
+    'CN': 'Chine',
+    'HK': 'Hong Kong',
+    'JP': 'Japon',
+    'KR': 'Corée',
+    'TH': 'Thaïlande',
+    'VI': 'Vietnam',
+    'VN': 'Vietnam',
+    'ID': 'Indonésie',
+    'PH': 'Philippines',
     'INT': 'International',
+    'PT/BR': 'Portugais',
+  };
+
+  /// Prefixes that are themes, not countries (`TS| TENNIS`, `RX| RELAX`).
+  static const Set<String> _themes = {'TS', 'WT', 'RX', 'MC'};
+
+  /// Group names that start with the country in full: `FRANCE SÉRIES`,
+  /// `ITALY ANIME`, `QUÉBEC DOCUMENTAIRE`.
+  static const Map<String, String> _countryWords = {
+    'FRANCE': 'France',
+    'FRENCH': 'France',
+    'QUÉBEC': 'Québec',
+    'QUEBEC': 'Québec',
+    'BELGIUM': 'Belgique',
+    'BELGIQUE': 'Belgique',
+    'SUISSE': 'Suisse',
+    'ITALY': 'Italie',
+    'ITALIA': 'Italie',
+    'GERMANY': 'Allemagne',
+    'DEUTSCHLAND': 'Allemagne',
+    'SPAIN': 'Espagne',
+    'ESPAÑA': 'Espagne',
+    'PORTUGAL': 'Portugal',
+    'NETHERLANDS': 'Pays-Bas',
+    'GREECE': 'Grèce',
+    'GREEK': 'Grèce',
+    'TURKISH': 'Turquie',
+    'TURKSIH': 'Turquie',
+    'TURKEY': 'Turquie',
+    'ENGLISH': 'Anglais',
+    'ALBANIA': 'Albanie',
+    'INDIA': 'Inde',
+    'INDIAN': 'Inde',
+    'HINDI': 'Inde',
+    'PAKISTAN': 'Pakistan',
+    'SOMALIA': 'Somalie',
+    'MALTA': 'Malte',
+    'AFRICA': 'Afrique',
+    'NORDIC': 'Pays nordiques',
+    'SVENSKA': 'Suède',
+    'DANSKE': 'Danemark',
+    'NORGE': 'Norvège',
+    'SUOMEN': 'Finlande',
+    'POLAND': 'Pologne',
+    'POLSKA': 'Pologne',
+    'ROMANIA': 'Roumanie',
+    'ARABIC': 'Arabe',
   };
 
   // `FR | Sport`, `FR| SPORT`, `|FR| Sport`, `FR - Sport`, `FR: Sport`,
-  // `[FR] Sport`, `(FR) Sport`.
+  // `[FR] Sport`, `(FR) Sport`, `PT/BR - Filmes`, `4K| Relax`.
   static final RegExp _prefix = RegExp(
-    r'^\s*(?:\|\s*([A-Za-z]{2,4})\s*\||\[\s*([A-Za-z]{2,4})\s*\]|\(\s*([A-Za-z]{2,4})\s*\)|([A-Za-z]{2,4})\s*(?:\||:|-|–|»))\s*(.+)$',
+    r'^\s*(?:\|\s*([A-Za-z]{2,4})\s*\||\[\s*([A-Za-z]{2,4})\s*\]|\(\s*([A-Za-z]{2,4})\s*\)|([A-Za-z0-9]{2,4}(?:/[A-Za-z]{2,4})?)\s*(?:\||:|-|–|»))\s*(.+)$',
   );
 
+  static final RegExp _quality = RegExp(r'^\d{1,2}K$');
+
   factory GroupLabel.parse(String raw) {
-    final match = _prefix.firstMatch(raw);
+    final split = _splitTags(raw);
+    final text = split.text;
+    final tags = split.tags;
+
+    final match = _prefix.firstMatch(text);
     if (match != null) {
       final code =
           (match[1] ?? match[2] ?? match[3] ?? match[4] ?? '').toUpperCase();
       final rest = match[5]!.trim();
-      // Only a real code counts: `Sport - Live` must not become `Sport`.
-      final isCode = _countries.containsKey(code) ||
-          (match[4] == null && code.isNotEmpty) ||
-          (match[4] != null && match[4] == match[4]!.toUpperCase());
-      if (isCode && rest.isNotEmpty) {
-        return GroupLabel(name: rest, country: _countries[code] ?? code);
+      if (rest.isNotEmpty) {
+        // `4K| RELAX`: a quality, not a country.
+        if (_quality.hasMatch(code)) {
+          return GroupLabel(name: rest, tags: {code, ...tags}.toList());
+        }
+        if (_themes.contains(code)) {
+          return GroupLabel(name: rest, tags: tags);
+        }
+        // Only a real code counts: `Sport - Live` must not become `Sport`.
+        final letters = !code.contains(RegExp(r'\d'));
+        final isCode = _countries.containsKey(code) ||
+            (letters && match[4] == null && code.isNotEmpty) ||
+            (letters &&
+                match[4] != null &&
+                match[4] == match[4]!.toUpperCase());
+        if (isCode) {
+          return GroupLabel(
+            name: rest,
+            country: _countries[code] ?? code,
+            tags: tags,
+          );
+        }
       }
     }
-    return GroupLabel(name: raw.trim());
+
+    // `FRANCE SÉRIES`: the country in full, then the name.
+    final space = text.indexOf(' ');
+    if (space > 0) {
+      final word = text.substring(0, space).toUpperCase();
+      final rest = text.substring(space + 1).trim();
+      final country = _countryWords[word];
+      if (country != null && rest.isNotEmpty) {
+        return GroupLabel(name: rest, country: country, tags: tags);
+      }
+    }
+
+    // `4K| ᵁᴴᴰ ³⁸⁴⁰ᴾ`: nothing but tags, they become the name.
+    if (text.isEmpty || RegExp(r'^[A-Za-z0-9]{2,4}\s*\|?$').hasMatch(text)) {
+      final all = [
+        if (text.isNotEmpty) text.replaceAll('|', '').trim(),
+        ...tags,
+      ];
+      return GroupLabel(name: all.join(' '));
+    }
+    return GroupLabel(name: text, tags: tags);
   }
 
-  /// `France · 48 chaînes`, `France`, `48 chaînes` or empty.
+  /// Whether the group belongs to [home] (France): by its prefix, or by the
+  /// word itself in the name (`VIP FRANCE`).
+  bool get isHome {
+    if (country != null) return country == home;
+    return name.toUpperCase().contains(home.toUpperCase());
+  }
+
+  /// Groups of [home] first, then the others; each side keeps the order it
+  /// had (the provider's). With 900+ groups, the French ones would otherwise
+  /// sit far down the list.
+  static List<T> homeFirst<T>(
+    Iterable<T> items,
+    String Function(T item) nameOf,
+  ) {
+    final home = <T>[];
+    final others = <T>[];
+    for (final item in items) {
+      (GroupLabel.parse(nameOf(item)).isHome ? home : others).add(item);
+    }
+    return [...home, ...others];
+  }
+
+  /// Country and tags on one quiet line (`France · VIP RAW`), `null` when
+  /// there is neither. The country is left out when it repeats the name
+  /// (`BE | Belgique`).
+  String? get subtitle {
+    final parts = [
+      if (country != null && country!.toLowerCase() != name.toLowerCase())
+        country!,
+      ...tags,
+    ];
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
+
+  /// `France · RAW · 48 chaînes`, `France`, `48 chaînes` or empty.
   String meta({int? channelCount}) {
     final parts = [
       if (country != null) country!,
+      ...tags,
       if (channelCount != null)
         channelCount == 1 ? '1 chaîne' : '$channelCount chaînes',
     ];
     return parts.join(' · ');
+  }
+
+  // ─── Superscripts ─────────────────────────────────────────────────────────
+
+  static const Map<String, String> _superscripts = {
+    'ᴬ': 'A', 'ᴮ': 'B', 'ᶜ': 'C', 'ᴰ': 'D', 'ᴱ': 'E', 'ᶠ': 'F', 'ᴳ': 'G', //
+    'ᴴ': 'H', 'ᴵ': 'I', 'ᴶ': 'J', 'ᴷ': 'K', 'ᴸ': 'L', 'ᴹ': 'M', 'ᴺ': 'N',
+    'ᴼ': 'O', 'ᴾ': 'P', 'ꟴ': 'Q', 'ᴿ': 'R', 'ˢ': 'S', 'ᵀ': 'T', 'ᵁ': 'U',
+    'ⱽ': 'V', 'ᵂ': 'W', 'ˣ': 'X', 'ʸ': 'Y', 'ᶻ': 'Z',
+    'ᵃ': 'A', 'ᵇ': 'B', 'ᵈ': 'D', 'ᵉ': 'E', 'ᵍ': 'G', 'ʰ': 'H', 'ⁱ': 'I',
+    'ᶦ': 'I', 'ʲ': 'J', 'ᵏ': 'K', 'ˡ': 'L', 'ᵐ': 'M', 'ⁿ': 'N', 'ᵒ': 'O',
+    'ᵖ': 'P', 'ʳ': 'R', 'ᵗ': 'T', 'ᵘ': 'U', 'ᵛ': 'V', 'ʷ': 'W', 'ᶰ': 'N',
+    '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6',
+    '⁷': '7', '⁸': '8', '⁹': '9', '⁺': '+',
+    // Small capitals (`ʜᴅ`), used the same way.
+    'ᴀ': 'A', 'ʙ': 'B', 'ᴄ': 'C', 'ᴅ': 'D', 'ᴇ': 'E', 'ꜰ': 'F', 'ɢ': 'G',
+    'ʜ': 'H', 'ɪ': 'I', 'ᴊ': 'J', 'ᴋ': 'K', 'ʟ': 'L', 'ᴍ': 'M', 'ɴ': 'N',
+    'ᴏ': 'O', 'ᴘ': 'P', 'ʀ': 'R', 'ꜱ': 'S', 'ᴛ': 'T', 'ᴜ': 'U', 'ᴠ': 'V',
+    'ᴡ': 'W', 'ʏ': 'Y', 'ᴢ': 'Z',
+  };
+
+  static bool _isSuper(String char) => _superscripts.containsKey(char);
+
+  /// `VIP: TF1 ᴿᴬᵂ` → `VIP: TF1 RAW`: superscript letters as plain capitals,
+  /// for channel names shown in fonts that lack those glyphs.
+  static String plain(String raw) {
+    if (!raw.runes.any((r) => r > 0x7F)) return raw;
+    final out = StringBuffer();
+    for (final char in raw.split('')) {
+      out.write(_superscripts[char] ?? char);
+    }
+    return out.toString();
+  }
+
+  /// Takes the superscript runs out of [raw]: `FRANCE ⱽᴵᴾ ᴿᴬᵂ` → text
+  /// `FRANCE`, tags `[VIP RAW]`. Neighbouring runs (only spaces or `/`
+  /// between them) make one tag.
+  static ({String text, List<String> tags}) _splitTags(String raw) {
+    final chars = raw.split('');
+    if (!chars.any(_isSuper)) return (text: raw.trim(), tags: const []);
+
+    final text = StringBuffer();
+    final tags = <String>[];
+    var i = 0;
+    while (i < chars.length) {
+      if (!_isSuper(chars[i])) {
+        text.write(chars[i]);
+        i++;
+        continue;
+      }
+      final tag = StringBuffer();
+      var end = i;
+      while (end < chars.length) {
+        final c = chars[end];
+        if (_isSuper(c)) {
+          tag.write(_superscripts[c]);
+          end++;
+          continue;
+        }
+        // A space or slash only joins two superscript runs.
+        if ((c == ' ' || c == '/') &&
+            end + 1 < chars.length &&
+            (_isSuper(chars[end + 1]) ||
+                (chars[end + 1] == ' ' &&
+                    end + 2 < chars.length &&
+                    _isSuper(chars[end + 2])))) {
+          if (!tag.toString().endsWith(c)) tag.write(c);
+          end++;
+          continue;
+        }
+        break;
+      }
+      tags.add(tag.toString().replaceAll(RegExp(r'\s+'), ' ').trim());
+      i = end;
+    }
+    final cleaned = text
+        .toString()
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .replaceAll(RegExp(r'\s*/\s*$'), '')
+        .trim();
+    return (text: cleaned, tags: tags);
   }
 }

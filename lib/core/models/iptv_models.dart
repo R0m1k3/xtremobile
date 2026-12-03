@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:xtremobile/core/utils/group_label.dart';
+
 enum StreamType { live, vod, series }
 
 /// Channel model for Live TV
@@ -28,7 +30,8 @@ class Channel {
     return Channel(
       streamId: json['stream_id']?.toString() ?? '',
       num: json['num']?.toString() ?? '',
-      name: json['name']?.toString() ?? '',
+      // `VIP: TF1 ᴿᴬᵂ` → `VIP: TF1 RAW`: Figtree has no superscript letters.
+      name: GroupLabel.plain(json['name']?.toString() ?? ''),
       streamType: json['stream_type']?.toString() ?? '',
       streamIcon: json['stream_icon']?.toString() ?? '',
       epgChannelId: json['epg_channel_id']?.toString() ?? '',

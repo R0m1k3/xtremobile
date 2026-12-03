@@ -10,12 +10,14 @@ import 'package:xtremobile/mobile/widgets/tab_header_title.dart';
 import 'package:xtremobile/mobile/widgets/mobile_scaffold.dart';
 import 'package:xtremobile/core/utils/form_factor.dart';
 import 'package:xtremobile/core/utils/group_label.dart';
+import 'package:xtremobile/features/iptv/services/catalog_search.dart';
 import 'package:xtremobile/core/models/playlist_config.dart';
 import 'package:xtremobile/mobile/providers/mobile_settings_providers.dart';
 import 'package:xtremobile/mobile/providers/mobile_xtream_providers.dart';
 import 'package:xtremobile/core/models/iptv_models.dart' as model;
 import 'package:xtremobile/features/iptv/screens/native_player_screen.dart';
 import 'package:xtremobile/core/theme/app_colors.dart';
+import 'package:xtremobile/core/theme/app_decorations.dart';
 
 class MobileMoviesTab extends ConsumerStatefulWidget {
   final PlaylistConfig playlist;
@@ -45,6 +47,9 @@ class _MobileMoviesTabState extends ConsumerState<MobileMoviesTab>
   /// TV only: the search field shows once « Rechercher » is chosen.
   bool _searchOpen = false;
   bool _isSearching = false;
+
+  /// The catalogue could not be fetched for the last search.
+  bool _searchFailed = false;
   Timer? _searchDebounce;
 
   // State
@@ -89,15 +94,20 @@ class _MobileMoviesTabState extends ConsumerState<MobileMoviesTab>
 
   Future<void> _performSearch(String query) async {
     if (query.isEmpty) return;
-    setState(() => _isSearching = true);
+    setState(() {
+      _isSearching = true;
+      _searchFailed = false;
+    });
 
     try {
       final service =
           await ref.read(mobileXtreamServiceProvider(widget.playlist).future);
-      final movies = await service.getMovies();
-      final results = movies
-          .where((m) => m.name.toLowerCase().contains(query.toLowerCase()))
-          .toList();
+      // Inside a group: only its titles (already loaded). Otherwise the
+      // whole catalogue, indexed in the background.
+      final results = _selectedCategoryId != null
+          ? filterByName(_categoryMovies, query, (item) => item.name)
+          : await service.searchMovies(query,
+              homeCategoryIds: _homeCategoryIds);
 
       if (mounted && _searchQuery == query) {
         setState(() {
@@ -106,8 +116,30 @@ class _MobileMoviesTabState extends ConsumerState<MobileMoviesTab>
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _isSearching = false);
+      if (mounted && _searchQuery == query) {
+        setState(() {
+          _isSearching = false;
+          _searchFailed = true;
+        });
+      }
     }
+  }
+
+  /// Ids of the French groups: their titles come first in the results.
+  Set<String> get _homeCategoryIds => {
+        for (final c in _categories)
+          if (GroupLabel.parse(c.value).isHome) c.key,
+      };
+
+  /// Starts indexing the catalogue as soon as the search opens, so the first
+  /// results do not wait for the whole download.
+  Future<void> _warmSearch() async {
+    if (_selectedCategoryId != null) return;
+    try {
+      final service =
+          await ref.read(mobileXtreamServiceProvider(widget.playlist).future);
+      unawaited(service.movieIndex().then((_) {}, onError: (_) {}));
+    } catch (_) {}
   }
 
   Future<void> _loadCategories() async {
@@ -121,10 +153,11 @@ class _MobileMoviesTabState extends ConsumerState<MobileMoviesTab>
 
       if (mounted) {
         setState(() {
-          _categories = categories
-              .map((c) => MapEntry(c.categoryId, c.categoryName))
-              .toList()
-            ..sort((a, b) => a.value.compareTo(b.value));
+          // French groups first, then the rest, in the provider's order.
+          _categories = GroupLabel.homeFirst(
+            categories.map((c) => MapEntry(c.categoryId, c.categoryName)),
+            (e) => e.value,
+          );
           _isLoading = false;
         });
       }
@@ -235,6 +268,7 @@ class _MobileMoviesTabState extends ConsumerState<MobileMoviesTab>
     ref.listen<int>(fullCatalogRefreshTickProvider, (_, __) => _refresh());
     ref.listen<int>(tabSearchRequestProvider, (_, __) {
       if (ref.read(mobileDashboardIndexProvider) != 1) return;
+      _warmSearch();
       setState(() {
         _searchOpen = true;
         _isSearchEditing = true;
@@ -339,7 +373,8 @@ class _MobileMoviesTabState extends ConsumerState<MobileMoviesTab>
                 SliverToBoxAdapter(
                   child: CatalogHeader(
                     title: showingMovies
-                        ? GroupLabel.parse(_selectedCategoryName ?? 'Films').name
+                        ? GroupLabel.parse(_selectedCategoryName ?? 'Films')
+                            .name
                         : showingSearch
                             ? 'Résultats'
                             : 'Films',
@@ -355,8 +390,12 @@ class _MobileMoviesTabState extends ConsumerState<MobileMoviesTab>
                     isSearching: _isSearching,
                     showSearchOnTv: _searchOpen,
                     onSearchChanged: _onSearchChanged,
-                    onStartEditing: () => setState(() => _isSearchEditing = true),
-                    onStopEditing: () => setState(() => _isSearchEditing = false),
+                    onStartEditing: () {
+                      _warmSearch();
+                      setState(() => _isSearchEditing = true);
+                    },
+                    onStopEditing: () =>
+                        setState(() => _isSearchEditing = false),
                     onClear: () {
                       _searchController.clear();
                       _onSearchChanged('');
@@ -440,10 +479,71 @@ class _MobileMoviesTabState extends ConsumerState<MobileMoviesTab>
                       child: Center(child: CircularProgressIndicator()),
                     ),
                   ),
+
+                if (showingSearch && itemCount == 0)
+                  SliverToBoxAdapter(
+                    child: _SearchState(
+                      searching: _isSearching,
+                      failed: _searchFailed,
+                      done: _searchResults != null,
+                      emptyText: 'Aucun film trouvé',
+                    ),
+                  ),
               ],
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// What the results area says while a search has nothing to show yet.
+class _SearchState extends StatelessWidget {
+  const _SearchState({
+    required this.searching,
+    required this.failed,
+    required this.done,
+    required this.emptyText,
+  });
+
+  final bool searching;
+  final bool failed;
+  final bool done;
+  final String emptyText;
+
+  @override
+  Widget build(BuildContext context) {
+    final String? text;
+    if (searching) {
+      text = 'Recherche dans tout le catalogue…';
+    } else if (failed) {
+      text = 'Catalogue indisponible, réessayez dans un instant';
+    } else if (done) {
+      text = emptyText;
+    } else {
+      text = null;
+    }
+    if (text == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.all(48),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (searching) ...[
+            const SizedBox(
+              width: 28,
+              height: 28,
+              child: CircularProgressIndicator(strokeWidth: 2.5),
+            ),
+            const SizedBox(height: 16),
+          ],
+          Text(
+            text,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppDecorations.textSecondary(context)),
+          ),
+        ],
       ),
     );
   }

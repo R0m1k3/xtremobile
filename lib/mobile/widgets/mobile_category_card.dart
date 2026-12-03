@@ -68,12 +68,10 @@ class MobileCategoryCard extends StatelessWidget {
                               lit ? AppColors.onFocus : AppColors.textPrimary,
                         ),
                       ),
-                      if (label.country != null &&
-                          label.country!.toLowerCase() !=
-                              label.name.toLowerCase()) ...[
+                      if (label.subtitle != null) ...[
                         const SizedBox(height: 2),
                         Text(
-                          label.country!,
+                          label.subtitle!,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: AppTheme.body(
