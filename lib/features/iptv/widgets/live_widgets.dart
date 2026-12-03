@@ -308,13 +308,11 @@ class TvGroupCard extends StatelessWidget {
                     color: lit ? AppColors.onFocus : AppColors.textPrimary,
                   ),
                 ),
-                // "BE | Belgique": the country would repeat the name.
-                if (label.country != null &&
-                    label.country!.toLowerCase() !=
-                        label.name.toLowerCase()) ...[
+                // Country and tags ("France · RAW"), never the name again.
+                if (label.subtitle != null) ...[
                   const SizedBox(height: 2),
                   Text(
-                    label.country!,
+                    label.subtitle!,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: AppTheme.body(
@@ -384,9 +382,9 @@ class GroupRow extends StatelessWidget {
                           fontWeight: FontWeight.w500,
                         ),
                       ),
-                      if (label.country != null)
+                      if (label.subtitle != null)
                         Text(
-                          label.country!,
+                          label.subtitle!,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: AppTheme.body(

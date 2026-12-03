@@ -10,6 +10,7 @@ import 'package:xtremobile/mobile/widgets/tab_header_title.dart';
 import 'package:xtremobile/mobile/widgets/mobile_scaffold.dart';
 import 'package:xtremobile/core/utils/form_factor.dart';
 import 'package:xtremobile/core/utils/group_label.dart';
+import 'package:xtremobile/features/iptv/services/catalog_search.dart';
 import 'package:xtremobile/core/models/playlist_config.dart';
 import 'package:xtremobile/core/theme/app_decorations.dart';
 import 'package:xtremobile/mobile/providers/mobile_settings_providers.dart';
@@ -46,6 +47,9 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
   /// TV only: the search field shows once « Rechercher » is chosen.
   bool _searchOpen = false;
   bool _isSearching = false;
+
+  /// The catalogue could not be fetched for the last search.
+  bool _searchFailed = false;
   Timer? _searchDebounce;
 
   // State
@@ -89,12 +93,20 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
 
   Future<void> _performSearch(String query) async {
     if (query.isEmpty) return;
-    setState(() => _isSearching = true);
+    setState(() {
+      _isSearching = true;
+      _searchFailed = false;
+    });
 
     try {
       final service =
           await ref.read(mobileXtreamServiceProvider(widget.playlist).future);
-      final results = await service.searchSeries(query);
+      // Inside a group: only its titles (already loaded). Otherwise the
+      // whole catalogue, indexed in the background.
+      final results = _selectedCategoryId != null
+          ? filterByName(_categorySeries, query, (item) => item.name)
+          : await service.searchSeries(query,
+              homeCategoryIds: _homeCategoryIds);
 
       if (mounted && _searchQuery == query) {
         setState(() {
@@ -103,8 +115,30 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _isSearching = false);
+      if (mounted && _searchQuery == query) {
+        setState(() {
+          _isSearching = false;
+          _searchFailed = true;
+        });
+      }
     }
+  }
+
+  /// Ids of the French groups: their titles come first in the results.
+  Set<String> get _homeCategoryIds => {
+        for (final c in _categories)
+          if (GroupLabel.parse(c.value).isHome) c.key,
+      };
+
+  /// Starts indexing the catalogue as soon as the search opens, so the first
+  /// results do not wait for the whole download.
+  Future<void> _warmSearch() async {
+    if (_selectedCategoryId != null) return;
+    try {
+      final service =
+          await ref.read(mobileXtreamServiceProvider(widget.playlist).future);
+      unawaited(service.seriesIndex().then((_) {}, onError: (_) {}));
+    } catch (_) {}
   }
 
   Future<void> _loadCategories() async {
@@ -118,10 +152,11 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
 
       if (mounted) {
         setState(() {
-          _categories = categories
-              .map((c) => MapEntry(c.categoryId, c.categoryName))
-              .toList()
-            ..sort((a, b) => a.value.compareTo(b.value));
+          // French groups first, then the rest, in the provider's order.
+          _categories = GroupLabel.homeFirst(
+            categories.map((c) => MapEntry(c.categoryId, c.categoryName)),
+            (e) => e.value,
+          );
           _isLoading = false;
         });
       }
@@ -227,6 +262,7 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
     ref.listen<int>(fullCatalogRefreshTickProvider, (_, __) => _refresh());
     ref.listen<int>(tabSearchRequestProvider, (_, __) {
       if (ref.read(mobileDashboardIndexProvider) != 2) return;
+      _warmSearch();
       setState(() {
         _searchOpen = true;
         _isSearchEditing = true;
@@ -322,7 +358,8 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
                 SliverToBoxAdapter(
                   child: CatalogHeader(
                     title: showingSeries
-                        ? GroupLabel.parse(_selectedCategoryName ?? 'Séries').name
+                        ? GroupLabel.parse(_selectedCategoryName ?? 'Séries')
+                            .name
                         : showingSearch
                             ? 'Résultats'
                             : 'Séries',
@@ -338,8 +375,12 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
                     isSearching: _isSearching,
                     showSearchOnTv: _searchOpen,
                     onSearchChanged: _onSearchChanged,
-                    onStartEditing: () => setState(() => _isSearchEditing = true),
-                    onStopEditing: () => setState(() => _isSearchEditing = false),
+                    onStartEditing: () {
+                      _warmSearch();
+                      setState(() => _isSearchEditing = true);
+                    },
+                    onStopEditing: () =>
+                        setState(() => _isSearchEditing = false),
                     onClear: () {
                       _searchController.clear();
                       _onSearchChanged('');
@@ -350,7 +391,6 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
                     },
                   ),
                 ),
-
                 SliverPadding(
                   padding: FormFactors.of(context) == FormFactor.tv
                       ? CatalogHeader.tvPadding.copyWith(top: 0, bottom: 48)
@@ -381,7 +421,8 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
                             onTap: () => _openSeries(series),
                           );
                         } else if (showingSearch) {
-                          if (_searchResults == null || index >= _searchResults!.length) return null;
+                          if (_searchResults == null ||
+                              index >= _searchResults!.length) return null;
                           final series = _searchResults![index];
                           return MobilePosterCard(
                             title: series.name,
@@ -397,7 +438,6 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
                     ),
                   ),
                 ),
-
                 if (_isLoading)
                   const SliverToBoxAdapter(
                     child: Padding(
@@ -405,13 +445,26 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
                       child: Center(child: CircularProgressIndicator()),
                     ),
                   ),
-                
-                if (!_isLoading && itemCount == 0 && (_selectedCategoryId != null || _searchQuery.isNotEmpty))
+                if (showingSearch && itemCount == 0)
+                  SliverToBoxAdapter(
+                    child: _SearchState(
+                      searching: _isSearching,
+                      failed: _searchFailed,
+                      done: _searchResults != null,
+                      emptyText: 'Aucune série trouvée',
+                    ),
+                  ),
+                if (!_isLoading &&
+                    itemCount == 0 &&
+                    _selectedCategoryId != null &&
+                    !showingSearch)
                   SliverToBoxAdapter(
                     child: Center(
                       child: Padding(
                         padding: const EdgeInsets.all(48),
-                        child: Text('Aucune série trouvée', style: TextStyle(color: AppDecorations.textSecondary(context))),
+                        child: Text('Aucune série trouvée',
+                            style: TextStyle(
+                                color: AppDecorations.textSecondary(context))),
                       ),
                     ),
                   ),
@@ -419,6 +472,57 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// What the results area says while a search has nothing to show yet.
+class _SearchState extends StatelessWidget {
+  const _SearchState({
+    required this.searching,
+    required this.failed,
+    required this.done,
+    required this.emptyText,
+  });
+
+  final bool searching;
+  final bool failed;
+  final bool done;
+  final String emptyText;
+
+  @override
+  Widget build(BuildContext context) {
+    final String? text;
+    if (searching) {
+      text = 'Recherche dans tout le catalogue…';
+    } else if (failed) {
+      text = 'Catalogue indisponible, réessayez dans un instant';
+    } else if (done) {
+      text = emptyText;
+    } else {
+      text = null;
+    }
+    if (text == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.all(48),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (searching) ...[
+            const SizedBox(
+              width: 28,
+              height: 28,
+              child: CircularProgressIndicator(strokeWidth: 2.5),
+            ),
+            const SizedBox(height: 16),
+          ],
+          Text(
+            text,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppDecorations.textSecondary(context)),
+          ),
+        ],
       ),
     );
   }

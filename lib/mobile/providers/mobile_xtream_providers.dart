@@ -107,7 +107,7 @@ final channelNowProvider = FutureProvider.autoDispose
     .family<model.ShortEPG?, (PlaylistConfig, String)>((ref, params) async {
       final (playlist, streamId) = params;
       // NorthLive channels have no Xtream guide.
-      if (streamId.startsWith('northlive:') || streamId.startsWith('sport:')) {
+      if (streamId.startsWith('northlive:')) {
         return null;
       }
       final service = await ref.watch(

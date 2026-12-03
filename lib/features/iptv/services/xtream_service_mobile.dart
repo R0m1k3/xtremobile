@@ -12,6 +12,7 @@ import '../models/xtream_models.dart' as model;
 import 'package:xtremobile/core/api/dns_resolver.dart';
 import 'package:xtremobile/core/models/playlist_config.dart';
 import 'xmltv_service.dart';
+import 'catalog_search.dart';
 
 /// Counting semaphore used to cap concurrent EPG requests.
 class _Semaphore {
@@ -249,6 +250,7 @@ class XtreamServiceMobile {
         if (response.data is List) {
           final channels = (response.data as List)
               .map((e) => model.Channel.fromJson(e))
+              .where((c) => !isSeparatorChannel(c.name))
               .toList();
 
           // Keep the EPG-matching keys reachable from a bare streamId.
@@ -436,8 +438,9 @@ class XtreamServiceMobile {
     }
 
     // ── Fallback: whatever the provider could not answer for ──────────────
-    final missing =
-        streamIds.where((id) => !result.containsKey(id)).toList(growable: false);
+    final missing = streamIds
+        .where((id) => !result.containsKey(id))
+        .toList(growable: false);
     if (missing.isNotEmpty) {
       final recovered = await _resolveFromXmltv(missing);
       result.addAll(recovered);
@@ -659,12 +662,65 @@ class XtreamServiceMobile {
     }
   }
 
-  /// Search VOD movies
-  Future<List<model.VodItem>> searchMovies(String query) async {
-    final all = await getMovies();
-    return all
-        .where((m) => m.name.toLowerCase().contains(query.toLowerCase()))
-        .toList();
+  // ─── Search ──────────────────────────────────────────────────────────────
+
+  /// How long a search index stays in memory before it is fetched again.
+  static const Duration _indexLifetime = Duration(hours: 6);
+
+  CatalogIndex<model.VodItem>? _movieIndex;
+  Future<CatalogIndex<model.VodItem>>? _movieIndexLoading;
+  CatalogIndex<model.Series>? _seriesIndex;
+  Future<CatalogIndex<model.Series>>? _seriesIndexLoading;
+
+  String _apiUrl(String action) =>
+      Uri.parse('$_baseUrl/player_api.php').replace(queryParameters: {
+        'username': _username,
+        'password': _password,
+        'action': action,
+      }).toString();
+
+  /// Every film, downloaded and indexed in a background isolate, then kept
+  /// [_indexLifetime]. Safe to call early (search opened) to get ahead.
+  Future<CatalogIndex<model.VodItem>> movieIndex() {
+    final cached = _movieIndex;
+    if (cached != null &&
+        DateTime.now().difference(cached.builtAt) < _indexLifetime) {
+      return Future.value(cached);
+    }
+    final url = _apiUrl('get_vod_streams');
+    return _movieIndexLoading ??= indexMoviesInBackground(url).then((index) {
+      _movieIndex = index;
+      if (kDebugMode) print('🔎 [Search] ${index.length} films indexed');
+      return index;
+    }).whenComplete(() => _movieIndexLoading = null);
+  }
+
+  /// Same as [movieIndex] for series.
+  Future<CatalogIndex<model.Series>> seriesIndex() {
+    final cached = _seriesIndex;
+    if (cached != null &&
+        DateTime.now().difference(cached.builtAt) < _indexLifetime) {
+      return Future.value(cached);
+    }
+    final url = _apiUrl('get_series');
+    return _seriesIndexLoading ??= indexSeriesInBackground(url).then((index) {
+      _seriesIndex = index;
+      if (kDebugMode) print('🔎 [Search] ${index.length} series indexed');
+      return index;
+    }).whenComplete(() => _seriesIndexLoading = null);
+  }
+
+  /// Films whose name holds every word of [query]; films of
+  /// [homeCategoryIds] (the French groups) first.
+  Future<List<model.VodItem>> searchMovies(
+    String query, {
+    Set<String> homeCategoryIds = const {},
+  }) async {
+    final index = await movieIndex();
+    return index.search(
+      query,
+      preferred: (m) => homeCategoryIds.contains(m.categoryId),
+    );
   }
 
   /// Get all series
@@ -794,6 +850,8 @@ class XtreamServiceMobile {
   void clearCache() {
     _epgBatchCache.clear();
     _inFlightBatches.clear();
+    _movieIndex = null;
+    _seriesIndex = null;
   }
 
   /// Drop the XMLTV index (keeps its disk cache) and allow a fresh attempt.
@@ -818,20 +876,17 @@ class XtreamServiceMobile {
     return '$_baseUrl/series/$_username/$_password/$streamId.$extension';
   }
 
-  /// Search series (local filter on full list)
-  Future<List<model.Series>> searchSeries(String query) async {
-    try {
-      final allSeries = await getSeries();
-      if (query.isEmpty) return allSeries;
-
-      final normalizedQuery = query.toLowerCase();
-      return allSeries
-          .where((s) => s.name.toLowerCase().contains(normalizedQuery))
-          .toList();
-    } catch (e) {
-      if (kDebugMode) print('❌ Error searching series: $e');
-      return [];
-    }
+  /// Series whose name holds every word of [query]; series of
+  /// [homeCategoryIds] (the French groups) first.
+  Future<List<model.Series>> searchSeries(
+    String query, {
+    Set<String> homeCategoryIds = const {},
+  }) async {
+    final index = await seriesIndex();
+    return index.search(
+      query,
+      preferred: (s) => homeCategoryIds.contains(s.categoryId),
+    );
   }
 
   /// Dispose service resources
@@ -842,3 +897,8 @@ class XtreamServiceMobile {
     _dio.close(force: true);
   }
 }
+
+/// `#### FRANCE VIP RAW ####`: a title some providers put at the top of each
+/// group as a fake channel. It has no stream, so it is never listed.
+bool isSeparatorChannel(String name) =>
+    RegExp(r'^\s*(#{2,}|={3,}|-{3,}|\*{3,})').hasMatch(name);

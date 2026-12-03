@@ -56,4 +56,82 @@ void main() {
       expect(const GroupLabel(name: 'Sport').meta(), '');
     });
   });
+
+  group('GroupLabel with the World 8K naming', () {
+    test('superscript marks become plain tags', () {
+      final raw = GroupLabel.parse('FR| CANAL+ LIVE ᴿᴬᵂ');
+      expect(raw.name, 'CANAL+ LIVE');
+      expect(raw.country, 'France');
+      expect(raw.tags, ['RAW']);
+      expect(raw.subtitle, 'France · RAW');
+      expect(raw.meta(channelCount: 20), 'France · RAW · 20 chaînes');
+
+      final vip = GroupLabel.parse('FR| FRANCE ⱽᴵᴾ ᴿᴬᵂ');
+      expect(vip.name, 'FRANCE');
+      expect(vip.tags, ['VIP RAW']);
+      // The country is not repeated under a name that says it already.
+      expect(vip.subtitle, 'VIP RAW');
+
+      expect(GroupLabel.parse('UK| GENERAL ᴴᴰ/ᴿᴬᵂ').tags, ['HD/RAW']);
+      expect(
+        GroupLabel.parse('NETFLIX SERIES ⁴ᴷ ³⁸⁴⁰ᴾ ᴰᵒˡᵇʸ ⱽᶦˢᶦᵒⁿ').tags,
+        ['4K 3840P DOLBY VISION'],
+      );
+    });
+
+    test('films and series prefixes are understood', () {
+      final film = GroupLabel.parse('FR - FILM ⁴ᴷ ᴴᴰᴿ ᴰᴼᴸᴮʸ ᴬᵁᴰᴵᴼ');
+      expect(film.name, 'FILM');
+      expect(film.country, 'France');
+      final series = GroupLabel.parse('FRANCE SÉRIES');
+      expect(series.name, 'SÉRIES');
+      expect(series.country, 'France');
+      expect(GroupLabel.parse('QUÉBEC SERIES').country, 'Québec');
+      expect(GroupLabel.parse('PT/BR - FILMES 2025-2026').country, 'Portugais');
+    });
+
+    test('qualities and themes are not shown as countries', () {
+      final sport = GroupLabel.parse('8K| SPORT ON AIR ⁸ᴷ');
+      expect(sport.name, 'SPORT ON AIR');
+      expect(sport.country, isNull);
+      expect(sport.tags, ['8K']);
+      expect(GroupLabel.parse('4K| ᵁᴴᴰ ³⁸⁴⁰ᴾ').name, '4K UHD 3840P');
+      final tennis = GroupLabel.parse('TS| TENNIS LIVE');
+      expect(tennis.name, 'TENNIS LIVE');
+      expect(tennis.country, isNull);
+      expect(GroupLabel.parse('IE| SPORTS').country, 'Irlande');
+    });
+
+    test('plain() spells superscripts and small capitals out', () {
+      expect(GroupLabel.plain('VIP: TF1 ᴿᴬᵂ'), 'VIP: TF1 RAW');
+      expect(GroupLabel.plain('EXXEN SPORTS ʜᴅ'), 'EXXEN SPORTS HD');
+      expect(GroupLabel.plain("L'ÉQUIPE"), "L'ÉQUIPE");
+    });
+  });
+
+  group('GroupLabel.homeFirst', () {
+    test('French groups first, each side in the provider order', () {
+      final sorted = GroupLabel.homeFirst(
+        [
+          'UK| NEWS',
+          'FR| SPORT HD/4K',
+          'FRANCE SÉRIES',
+          'AFR| CANAL+ VIP',
+          'FR - FILM',
+          'BELGIUM SERIES (FR)',
+          'VIP FRANCE',
+        ],
+        (g) => g,
+      );
+      expect(sorted, [
+        'FR| SPORT HD/4K',
+        'FRANCE SÉRIES',
+        'FR - FILM',
+        'VIP FRANCE',
+        'UK| NEWS',
+        'AFR| CANAL+ VIP',
+        'BELGIUM SERIES (FR)',
+      ]);
+    });
+  });
 }
