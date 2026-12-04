@@ -32,6 +32,10 @@ class StartupProfiler {
     return _timings[label]?.elapsedMilliseconds;
   }
 
+  /// Time since [start] was called for [label] (zero when it never was).
+  static Duration elapsed(String label) =>
+      _timings[label]?.elapsed ?? Duration.zero;
+
   /// Report all metrics
   static Future<void> reportAll() async {
     if (kDebugMode) {

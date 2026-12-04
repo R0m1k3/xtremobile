@@ -11,7 +11,12 @@ import '../models/xtream_models.dart' as model;
 /// answer, which froze the whole app when it was downloaded, decoded and
 /// filtered on the main isolate at every search.
 class CatalogIndex<T> {
-  CatalogIndex(this.items, this.keys) : builtAt = DateTime.now();
+  CatalogIndex(this.items, this.keys,
+      {DateTime? builtAt, this.fromDisk = false})
+      : builtAt = builtAt ?? DateTime.now();
+
+  /// Read from the file kept on the device, not downloaded.
+  final bool fromDisk;
 
   final List<T> items;
 
@@ -87,27 +92,248 @@ const Map<String, String> _accents = {
 /// [buildMovieIndex] in a background isolate; [onProgress] gets the number
 /// of films read so far (the download of a big catalogue takes a while on a
 /// TV, the screen must show it moves).
+///
+/// With [cacheFile], the index is read from that file when it is younger
+/// than [maxAge] (a few seconds instead of a 77 MB download at every start
+/// of the app), and written there after a download.
 Future<CatalogIndex<model.VodItem>> indexMoviesInBackground(
   String url, {
   void Function(int read)? onProgress,
+  String? cacheFile,
+  Duration maxAge = const Duration(hours: 24),
 }) =>
-    _withProgress(onProgress, (send) => _runMovies(url, send));
+    _withProgress(
+      onProgress,
+      (send) => _runMovies(url, send, cacheFile, maxAge),
+    );
 
 /// [buildSeriesIndex] in a background isolate (see [indexMoviesInBackground]).
 Future<CatalogIndex<model.Series>> indexSeriesInBackground(
   String url, {
   void Function(int read)? onProgress,
+  String? cacheFile,
+  Duration maxAge = const Duration(hours: 24),
 }) =>
-    _withProgress(onProgress, (send) => _runSeries(url, send));
+    _withProgress(
+      onProgress,
+      (send) => _runSeries(url, send, cacheFile, maxAge),
+    );
 
 // Kept apart so the closure sent to the isolate captures [url] and [send]
 // only, never the caller's objects (a Dio client or a callback cannot cross
 // isolates: « object is unsendable »).
-Future<CatalogIndex<model.VodItem>> _runMovies(String url, SendPort send) =>
-    Isolate.run(() => buildMovieIndex(url, progress: send));
+Future<CatalogIndex<model.VodItem>> _runMovies(
+  String url,
+  SendPort send,
+  String? cacheFile,
+  Duration maxAge,
+) =>
+    Isolate.run(
+      () => loadOrBuildIndex<model.VodItem>(
+        cacheFile: cacheFile,
+        maxAge: maxAge,
+        build: () => buildMovieIndex(url, progress: send),
+        toRow: movieToRow,
+        fromRow: movieFromRow,
+        nameOf: (item) => item.name,
+        progress: send,
+      ),
+    );
 
-Future<CatalogIndex<model.Series>> _runSeries(String url, SendPort send) =>
-    Isolate.run(() => buildSeriesIndex(url, progress: send));
+Future<CatalogIndex<model.Series>> _runSeries(
+  String url,
+  SendPort send,
+  String? cacheFile,
+  Duration maxAge,
+) =>
+    Isolate.run(
+      () => loadOrBuildIndex<model.Series>(
+        cacheFile: cacheFile,
+        maxAge: maxAge,
+        build: () => buildSeriesIndex(url, progress: send),
+        toRow: seriesToRow,
+        fromRow: seriesFromRow,
+        nameOf: (item) => item.name,
+        progress: send,
+      ),
+    );
+
+List<String> movieToRow(model.VodItem m) => [
+      m.streamId,
+      m.name,
+      m.streamIcon,
+      m.rating,
+      m.categoryId,
+      m.categoryName,
+      m.containerExtension,
+    ];
+
+model.VodItem movieFromRow(List<dynamic> row, String Function(String) shared) =>
+    model.VodItem(
+      streamId: row[0] as String,
+      name: row[1] as String,
+      streamIcon: row[2] as String,
+      rating: shared(row[3] as String),
+      categoryId: shared(row[4] as String),
+      categoryName: shared(row[5] as String),
+      containerExtension: shared(row[6] as String),
+    );
+
+List<String> seriesToRow(model.Series s) => [
+      s.seriesId,
+      s.name,
+      s.cover,
+      s.categoryId,
+      s.categoryName,
+      s.rating,
+    ];
+
+model.Series seriesFromRow(List<dynamic> row, String Function(String) shared) =>
+    model.Series(
+      seriesId: row[0] as String,
+      name: row[1] as String,
+      cover: row[2] as String,
+      categoryId: shared(row[3] as String),
+      categoryName: shared(row[4] as String),
+      rating: shared(row[5] as String),
+    );
+
+/// The index from [cacheFile] when it is younger than [maxAge], else from
+/// [build] (the download), which is then written to [cacheFile]. When the
+/// download fails, an old file is better than no search at all.
+///
+/// The file is gzip, one line per item (a JSON array from [toRow]) after a
+/// header line `{"v":1,"t":<ms>,"n":<count>}`: read line by line, never as
+/// one big string.
+Future<CatalogIndex<T>> loadOrBuildIndex<T>({
+  required String? cacheFile,
+  required Duration maxAge,
+  required Future<CatalogIndex<T>> Function() build,
+  required List<String> Function(T item) toRow,
+  required T Function(List<dynamic> row, String Function(String) shared)
+      fromRow,
+  required String Function(T item) nameOf,
+  SendPort? progress,
+}) async {
+  if (cacheFile == null) return build();
+
+  final fresh = await _readIndexFile<T>(
+    cacheFile,
+    fromRow,
+    nameOf,
+    progress,
+    maxAge: maxAge,
+  );
+  if (fresh != null) return fresh;
+
+  final CatalogIndex<T> built;
+  try {
+    built = await build();
+  } catch (_) {
+    final old = await _readIndexFile<T>(cacheFile, fromRow, nameOf, progress);
+    if (old != null) return old;
+    rethrow;
+  }
+  if (built.length > 0) {
+    try {
+      await _writeIndexFile<T>(cacheFile, built, toRow);
+    } catch (_) {
+      // Storage full or read-only: the search still works, from memory.
+    }
+  }
+  return built;
+}
+
+const int _indexFileVersion = 1;
+
+Future<CatalogIndex<T>?> _readIndexFile<T>(
+  String path,
+  T Function(List<dynamic> row, String Function(String) shared) fromRow,
+  String Function(T item) nameOf,
+  SendPort? progress, {
+  Duration? maxAge,
+}) async {
+  try {
+    final file = File(path);
+    if (!file.existsSync()) return null;
+    final strings = _Interner();
+    final items = <T>[];
+    DateTime? builtAt;
+    int? expected;
+    final lines = file
+        .openRead()
+        .transform(gzip.decoder)
+        .transform(utf8.decoder)
+        .transform(const LineSplitter());
+    await for (final line in lines) {
+      if (line.isEmpty) continue;
+      if (builtAt == null) {
+        final header = jsonDecode(line);
+        if (header is! Map || header['v'] != _indexFileVersion) return null;
+        builtAt = DateTime.fromMillisecondsSinceEpoch(header['t'] as int);
+        expected = header['n'] as int;
+        if (maxAge != null && DateTime.now().difference(builtAt) > maxAge) {
+          return null;
+        }
+        continue;
+      }
+      items.add(fromRow(jsonDecode(line) as List<dynamic>, strings.of));
+      if (items.length % 20000 == 0) progress?.send(items.length);
+    }
+    // A file cut short (app killed while writing) is not an index.
+    if (builtAt == null || items.isEmpty || items.length != expected) {
+      return null;
+    }
+    return CatalogIndex<T>(
+      items,
+      [for (final item in items) foldForSearch(nameOf(item))],
+      builtAt: builtAt,
+      fromDisk: true,
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<void> _writeIndexFile<T>(
+  String path,
+  CatalogIndex<T> index,
+  List<String> Function(T item) toRow,
+) async {
+  final file = File(path);
+  file.parent.createSync(recursive: true);
+  final temp = File('$path.tmp');
+  final sink = temp.openWrite();
+  final out = gzip.encoder.startChunkedConversion(_SinkAdapter(sink));
+  void writeLine(Object value) =>
+      out.add(utf8.encode('${jsonEncode(value)}\n'));
+  writeLine({
+    'v': _indexFileVersion,
+    't': index.builtAt.millisecondsSinceEpoch,
+    'n': index.length,
+  });
+  var written = 0;
+  for (final item in index.items) {
+    writeLine(toRow(item));
+    // Let the file take what is ready instead of holding it all in memory.
+    if (++written % 5000 == 0) await sink.flush();
+  }
+  out.close();
+  await sink.flush();
+  await sink.close();
+  temp.renameSync(path);
+}
+
+class _SinkAdapter implements Sink<List<int>> {
+  _SinkAdapter(this._sink);
+  final IOSink _sink;
+
+  @override
+  void add(List<int> data) => _sink.add(data);
+
+  @override
+  void close() {}
+}
 
 Future<R> _withProgress<R>(
   void Function(int read)? onProgress,

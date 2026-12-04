@@ -10,6 +10,7 @@ import 'package:xtremobile/mobile/widgets/tv_focusable.dart';
 import 'package:xtremobile/mobile/widgets/mobile_scaffold.dart';
 import 'package:xtremobile/core/widgets/xtremflow_mark.dart';
 import 'package:xtremobile/core/utils/form_factor.dart';
+import 'package:xtremobile/core/utils/perf_log.dart';
 import 'package:xtremobile/core/theme/app_decorations.dart';
 import 'package:xtremobile/core/theme/app_theme.dart';
 import 'package:xtremobile/core/providers/theme_provider.dart';
@@ -267,6 +268,14 @@ class _MobileSettingsTabState extends ConsumerState<MobileSettingsTab> {
             onTap: _isRefreshingCache ? null : _refreshCache,
           ),
 
+          _buildSettingItem(
+            icon: Icons.speed,
+            title: 'Temps de chargement',
+            subtitle: 'Démarrage, groupes, index de recherche',
+            value: 'Voir',
+            onTap: _showLoadingTimes,
+          ),
+
           const SizedBox(height: 24),
 
           // === PLAYLIST ===
@@ -365,6 +374,81 @@ class _MobileSettingsTabState extends ConsumerState<MobileSettingsTab> {
   }
 
   // === UI BUILDERS ===
+
+  /// Last measured loading times ([PerfLog]): names what is slow on this
+  /// device, and shows what a version gained.
+  void _showLoadingTimes() {
+    String format(Duration d) => d.inMilliseconds < 1000
+        ? '${d.inMilliseconds} ms'
+        : '${(d.inMilliseconds / 1000).toStringAsFixed(1)} s';
+
+    showAppDialog<void>(
+      context,
+      builder: (dialogContext) => AppDialog(
+        title: 'Temps de chargement',
+        message: PerfLog.entries.value.isEmpty
+            ? 'Rien de mesuré pour le moment.'
+            : 'Dernière mesure de chaque étape depuis l\'ouverture.',
+        content: PerfLog.entries.value.isEmpty
+            ? null
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final entry in PerfLog.entries.value.entries)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 5),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  entry.key,
+                                  style: Theme.of(dialogContext)
+                                      .textTheme
+                                      .bodyMedium,
+                                ),
+                                if (entry.value.detail.isNotEmpty)
+                                  Text(
+                                    entry.value.detail,
+                                    style: Theme.of(dialogContext)
+                                        .textTheme
+                                        .bodySmall,
+                                  ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                          Text(
+                            format(entry.value.duration),
+                            style: Theme.of(dialogContext)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+        actions: [
+          AppDialogButton(
+            label: 'Fermer',
+            primary: true,
+            autofocus: true,
+            onPressed: () => Navigator.of(dialogContext).pop(),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _buildThemeSwitcher() {
     final themeState = ref.watch(themeProvider);

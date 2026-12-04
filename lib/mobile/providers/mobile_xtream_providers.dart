@@ -38,6 +38,11 @@ final mobileXtreamServiceProvider =
         fullCatalogRefreshTickProvider,
         (_, __) => service.clearCache(),
       );
+      // « Actualiser » on Direct must reach the provider, not the disk copy.
+      ref.listen<DateTime>(
+        liveCatalogRefreshedAtProvider,
+        (_, __) => service.clearCatalog('get_live'),
+      );
 
       ref.onDispose(service.dispose);
       return service;
