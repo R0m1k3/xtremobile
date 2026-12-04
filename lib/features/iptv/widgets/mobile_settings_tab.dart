@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-// import 'package:dio_cache_interceptor_hive_store/dio_cache_interceptor_hive_store.dart';
 import 'package:xtremobile/core/widgets/app_dialog.dart';
 import 'package:xtremobile/mobile/providers/mobile_settings_providers.dart';
 import 'package:xtremobile/mobile/providers/mobile_xtream_providers.dart';
@@ -13,9 +12,7 @@ import 'package:xtremobile/core/utils/form_factor.dart';
 import 'package:xtremobile/core/utils/perf_log.dart';
 import 'package:xtremobile/core/theme/app_decorations.dart';
 import 'package:xtremobile/core/theme/app_theme.dart';
-import 'package:xtremobile/core/providers/theme_provider.dart';
 import 'package:xtremobile/features/iptv/screens/mobile_playlist_selection_screen.dart';
-import 'package:xtremobile/core/theme/app_colors.dart';
 
 /// Simplified mobile settings tab - optimized for TV remote control
 /// Version de l'application lue dans le paquet installé (pubspec.yaml).
@@ -446,116 +443,6 @@ class _MobileSettingsTabState extends ConsumerState<MobileSettingsTab> {
             onPressed: () => Navigator.of(dialogContext).pop(),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildThemeSwitcher() {
-    final themeState = ref.watch(themeProvider);
-    final notifier = ref.read(themeProvider.notifier);
-
-    final segments = [
-      (AppThemeMode.dark, Icons.dark_mode_rounded, 'Sombre'),
-      (AppThemeMode.light, Icons.light_mode_rounded, 'Clair'),
-      (AppThemeMode.system, Icons.brightness_auto_rounded, 'Système'),
-    ];
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              Icons.brightness_6_rounded,
-              color: Theme.of(context).colorScheme.primary,
-              size: 24,
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Thème',
-                    style: TextStyle(
-                      color: AppDecorations.textPrimary(context),
-                      fontWeight: FontWeight.w500,
-                      fontSize: 15,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  // Segmented control
-                  LayoutBuilder(
-                    builder: (ctx, constraints) {
-                      return Row(
-                        children: segments.map((seg) {
-                          final (mode, icon, label) = seg;
-                          final selected = themeState.appThemeMode == mode;
-                          final accentColor =
-                              Theme.of(context).colorScheme.primary;
-                          return Expanded(
-                            child: TVFocusable(
-                              onPressed: () => notifier.setThemeMode(mode),
-                              borderRadius: BorderRadius.circular(8),
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 200),
-                                margin:
-                                    const EdgeInsets.symmetric(horizontal: 2),
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 7,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: selected
-                                      ? accentColor
-                                      : Theme.of(context)
-                                          .colorScheme
-                                          .surfaceContainerHighest,
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      icon,
-                                      size: 16,
-                                      color: selected
-                                          ? AppColors.onSurface
-                                          : AppDecorations.textSecondary(
-                                              context),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    Text(
-                                      label,
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: selected
-                                            ? FontWeight.w700
-                                            : FontWeight.w500,
-                                        color: selected
-                                            ? AppColors.onSurface
-                                            : AppDecorations.textSecondary(
-                                                context),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          );
-                        }).toList(),
-                      );
-                    },
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

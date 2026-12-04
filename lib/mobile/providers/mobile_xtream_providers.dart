@@ -65,14 +65,12 @@ final fullCatalogRefreshTickProvider = StateProvider<int>((ref) => 0);
 void refreshLiveCatalog(WidgetRef ref) {
   ref.invalidate(mobileLiveCategoriesProvider);
   ref.invalidate(mobileLiveChannelsByCategoryProvider);
-  ref.invalidate(mobileLiveChannelsProvider);
   ref.read(liveCatalogRefreshedAtProvider.notifier).state = DateTime.now();
 }
 
 /// Forces the whole catalogue (live, movies, series) and the EPG to reload.
 void refreshFullCatalog(WidgetRef ref) {
   refreshLiveCatalog(ref);
-  ref.invalidate(mobileMoviesProvider);
   ref.invalidate(mobileSeriesCategoriesProvider);
   ref.invalidate(mobileSeriesProvider);
   ref.invalidate(mobileSeriesInfoByPlaylistProvider);
@@ -124,90 +122,6 @@ final channelNowProvider = FutureProvider.autoDispose
       } catch (_) {
         return null;
       }
-    });
-
-/// Load ALL live channels efficiently
-/// Strategy: Load categories, then load channels in SMALL BATCHES (5 at a time)
-/// This balances speed with robustness - not too slow, not too many parallel requests
-final mobileLiveChannelsProvider =
-    FutureProvider.family<List<model.Channel>, PlaylistConfig>((
-      ref,
-      playlist,
-    ) async {
-      print('📺 [LiveTV] Starting to load ALL channels...');
-
-      final service = await ref.watch(
-        mobileXtreamServiceProvider(playlist).future,
-      );
-
-      // Step 1: Load categories
-      print('🔄 [LiveTV] Loading categories...');
-      final categories = await service.getLiveCategories();
-      print('✅ [LiveTV] Loaded ${categories.length} categories');
-
-      if (categories.isEmpty) {
-        print('❌ [LiveTV] No categories found!');
-        return [];
-      }
-
-      // Step 2: Load channels in SMALL BATCHES (5 at a time for balance)
-      final allChannels = <model.Channel>[];
-      const batchSize = 5;
-      int loaded = 0;
-      int totalBatches = (categories.length / batchSize).ceil();
-
-      for (int batchNum = 0; batchNum < totalBatches; batchNum++) {
-        int startIdx = batchNum * batchSize;
-        int endIdx = (startIdx + batchSize < categories.length)
-            ? startIdx + batchSize
-            : categories.length;
-        final batch = categories.sublist(startIdx, endIdx);
-
-        print(
-          '🔄 [LiveTV] Batch ${batchNum + 1}/$totalBatches (${batch.length} categories)...',
-        );
-
-        // Load this batch in parallel
-        final futures = batch
-            .map(
-              (cat) => service
-                  .getLiveChannels(cat.categoryId)
-                  .timeout(const Duration(seconds: 15))
-                  .catchError((_) => <model.Channel>[]),
-            )
-            .toList();
-
-        final batchResults = await Future.wait(futures);
-
-        // Combine results from this batch
-        for (final channels in batchResults) {
-          allChannels.addAll(channels);
-        }
-
-        loaded += batch.length;
-        print(
-          '✅ [LiveTV] Batch complete: $loaded/${categories.length} categories, '
-          '${allChannels.length} total channels',
-        );
-      }
-
-      print(
-        '🎉 [LiveTV] ALL DONE! ${categories.length} categories, '
-        '${allChannels.length} total channels',
-      );
-      return allChannels;
-    });
-
-/// Mobile-specific movies provider
-final mobileMoviesProvider =
-    FutureProvider.family<List<model.VodItem>, PlaylistConfig>((
-      ref,
-      playlist,
-    ) async {
-      final service = await ref.watch(
-        mobileXtreamServiceProvider(playlist).future,
-      );
-      return service.getMoviesByCategory(""); // Fetch all or default
     });
 
 /// Mobile-specific series categories provider

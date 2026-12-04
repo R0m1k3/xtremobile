@@ -18,7 +18,6 @@ import 'package:xtremobile/features/iptv/services/northlive_service.dart';
 import 'package:xtremobile/features/iptv/services/xtream_service_mobile.dart';
 import 'package:xtremobile/mobile/providers/mobile_settings_providers.dart';
 import 'package:xtremobile/mobile/providers/mobile_xtream_providers.dart';
-import 'package:xtremobile/features/iptv/screens/lite_player_screen.dart';
 
 /// Stream type enum for player
 // (Moved to global or imported from iptv_models if available)
@@ -47,7 +46,6 @@ class NativePlayerScreen extends ConsumerStatefulWidget {
   final String? seriesName;
 
   // Experimental
-  final bool forceDeinterlace;
 
   /// NorthLive channels: addresses come from [northliveCatalogProvider]
   /// (tokens renewed before they expire), not from the Xtream panel.
@@ -68,7 +66,6 @@ class NativePlayerScreen extends ConsumerStatefulWidget {
     this.episodeNum,
     this.episodes,
     this.seriesName,
-    this.forceDeinterlace = false,
     this.northlive = false,
   });
 
@@ -333,11 +330,6 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     // Performance & Scaling Fixes for Android
     // 'opengl-pbo' removed to save VRAM on low-end devices preventing long-run crashes
     (_player.platform as dynamic)?.setProperty('video-unscaled', 'no');
-
-    if (widget.forceDeinterlace) {
-      debugPrint('MediaKitPlayer: Forcing Deinterlace ON');
-      (_player.platform as dynamic)?.setProperty('deinterlace', 'yes');
-    }
 
     debugPrint('MediaKitPlayer: Decoder Mode set to $decoderMode');
 
@@ -1523,30 +1515,6 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     _resetControlsTimer();
   }
 
-  /// Back to the Lite player (deinterlace forced for this channel).
-  void _disableDeinterlace() {
-    final streamId =
-        widget.channels?[_currentIndex].streamId ?? widget.streamId;
-    ref
-        .read(mobileSettingsProvider.notifier)
-        .toggleChannelDeinterlace(streamId);
-    // Free the connection before the other player opens it.
-    _stopPlayback();
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(
-        builder: (context) => LitePlayerScreen(
-          streamId: streamId,
-          title: widget.channels?[_currentIndex].name ?? widget.title,
-          playlist: widget.playlist,
-          streamType: widget.streamType,
-          channels: widget.channels,
-          initialIndex: _currentIndex,
-        ),
-      ),
-    );
-  }
-
   // ─── Episodes ───────────────────────────────────────────────────────────────
 
   int get _episodeIndex =>
@@ -2144,14 +2112,6 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
               audioButton,
               if (subtitleButton != null) subtitleButton,
               formatButton,
-              if (widget.forceDeinterlace)
-                OsdButton(
-                  key: const ValueKey('osd-deinterlace'),
-                  icon: Icons.table_rows_outlined,
-                  label: 'Désentrelacement',
-                  onPressed: _disableDeinterlace,
-                  onFocus: _resetControlsTimer,
-                ),
               statsButton,
             ]),
             Expanded(
@@ -2465,13 +2425,6 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
             value: statsOn ? 'Affichées' : 'Masquées',
             onPressed: () => run(_toggleStats),
           ),
-          if (widget.forceDeinterlace)
-            AppDialogTile(
-              icon: Icons.table_rows_outlined,
-              label: 'Désentrelacement',
-              value: 'Activé · revenir au lecteur Lite',
-              onPressed: () => run(_disableDeinterlace),
-            ),
           if (!_isLive && next != null)
             AppDialogTile(
               icon: Icons.skip_next_rounded,

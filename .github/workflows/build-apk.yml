@@ -62,7 +62,9 @@ jobs:
           } > android/key.properties
 
       - name: Build release APK
-        run: flutter build apk --release
+        # Un seul APK pour Fire TV (arm 32 bits) et téléphones (arm 64 bits),
+        # sans la partie x86_64 qui ne sert qu'aux émulateurs.
+        run: flutter build apk --release --target-platform android-arm,android-arm64
 
       - name: Rename APK with version
         run: cp build/app/outputs/flutter-apk/app-release.apk "xtremobile-v${{ steps.version.outputs.version }}.apk"
