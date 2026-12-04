@@ -110,15 +110,21 @@ void main() {
   });
 
   group('GroupLabel.homeFirst', () {
-    test('French groups first, each side in the provider order', () {
+    test('France, then other countries in French, then adults, then the rest',
+        () {
       final sorted = GroupLabel.homeFirst(
         [
           'UK| NEWS',
+          'FOR ADULTS',
           'FR| SPORT HD/4K',
           'FRANCE SÉRIES',
           'AFR| CANAL+ VIP',
+          'CA| GENERAL FR',
           'FR - FILM',
+          'NETFLIX ADULT-SWIM',
           'BELGIUM SERIES (FR)',
+          'FR - VOSTFR',
+          'EN - VOSTFR CLASSICS',
           'VIP FRANCE',
         ],
         (g) => g,
@@ -127,11 +133,24 @@ void main() {
         'FR| SPORT HD/4K',
         'FRANCE SÉRIES',
         'FR - FILM',
+        'FR - VOSTFR',
         'VIP FRANCE',
+        'CA| GENERAL FR',
+        'BELGIUM SERIES (FR)',
+        'FOR ADULTS',
         'UK| NEWS',
         'AFR| CANAL+ VIP',
-        'BELGIUM SERIES (FR)',
+        'NETFLIX ADULT-SWIM',
+        'EN - VOSTFR CLASSICS',
       ]);
+    });
+
+    test('adult groups, not the ADULT SWIM cartoons', () {
+      expect(GroupLabel.parse('FOR ADULTS').isAdult, isTrue);
+      expect(GroupLabel.parse('XXX| HOT').isAdult, isTrue);
+      expect(GroupLabel.parse('ADULTES 18+').isAdult, isTrue);
+      expect(GroupLabel.parse('HBO MAX (ADULT SWIM)').isAdult, isFalse);
+      expect(GroupLabel.parse('DISNEY+ ADULT SWIM').isAdult, isFalse);
     });
   });
 }

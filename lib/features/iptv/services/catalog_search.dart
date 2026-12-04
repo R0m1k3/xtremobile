@@ -84,20 +84,53 @@ const Map<String, String> _accents = {
   'ý': 'y', 'ÿ': 'y', '’': "'",
 };
 
-/// [buildMovieIndex] in a background isolate. Kept apart so the closure
-/// sent to the isolate captures [url] only, never the caller's objects (a
-/// Dio client or a server cannot cross isolates).
-Future<CatalogIndex<model.VodItem>> indexMoviesInBackground(String url) =>
-    Isolate.run(() => buildMovieIndex(url));
+/// [buildMovieIndex] in a background isolate; [onProgress] gets the number
+/// of films read so far (the download of a big catalogue takes a while on a
+/// TV, the screen must show it moves).
+Future<CatalogIndex<model.VodItem>> indexMoviesInBackground(
+  String url, {
+  void Function(int read)? onProgress,
+}) =>
+    _withProgress(onProgress, (send) => _runMovies(url, send));
 
 /// [buildSeriesIndex] in a background isolate (see [indexMoviesInBackground]).
-Future<CatalogIndex<model.Series>> indexSeriesInBackground(String url) =>
-    Isolate.run(() => buildSeriesIndex(url));
+Future<CatalogIndex<model.Series>> indexSeriesInBackground(
+  String url, {
+  void Function(int read)? onProgress,
+}) =>
+    _withProgress(onProgress, (send) => _runSeries(url, send));
+
+// Kept apart so the closure sent to the isolate captures [url] and [send]
+// only, never the caller's objects (a Dio client or a callback cannot cross
+// isolates: « object is unsendable »).
+Future<CatalogIndex<model.VodItem>> _runMovies(String url, SendPort send) =>
+    Isolate.run(() => buildMovieIndex(url, progress: send));
+
+Future<CatalogIndex<model.Series>> _runSeries(String url, SendPort send) =>
+    Isolate.run(() => buildSeriesIndex(url, progress: send));
+
+Future<R> _withProgress<R>(
+  void Function(int read)? onProgress,
+  Future<R> Function(SendPort send) run,
+) async {
+  final port = ReceivePort();
+  port.listen((message) {
+    if (message is int) onProgress?.call(message);
+  });
+  try {
+    return await run(port.sendPort);
+  } finally {
+    port.close();
+  }
+}
 
 /// Downloads `get_vod_streams` and indexes it. Meant for `Isolate.run`: the
 /// answer is decoded as it arrives (no 77 MB string in memory) and each film
 /// is kept as a small [model.VodItem] as soon as it is read.
-Future<CatalogIndex<model.VodItem>> buildMovieIndex(String url) {
+Future<CatalogIndex<model.VodItem>> buildMovieIndex(
+  String url, {
+  SendPort? progress,
+}) {
   final strings = _Interner();
   return _download(url, (map) {
     if (!map.containsKey('stream_id')) return null;
@@ -111,12 +144,15 @@ Future<CatalogIndex<model.VodItem>> buildMovieIndex(String url) {
       containerExtension:
           strings.of(map['container_extension']?.toString() ?? 'mp4'),
     );
-  }, (item) => item.name);
+  }, (item) => item.name, progress);
 }
 
 /// Same for `get_series`. The plot is left out (most of the 75 MB): the
 /// series page reads it from `get_series_info`.
-Future<CatalogIndex<model.Series>> buildSeriesIndex(String url) {
+Future<CatalogIndex<model.Series>> buildSeriesIndex(
+  String url, {
+  SendPort? progress,
+}) {
   final strings = _Interner();
   return _download(url, (map) {
     if (!map.containsKey('series_id')) return null;
@@ -128,13 +164,14 @@ Future<CatalogIndex<model.Series>> buildSeriesIndex(String url) {
       categoryName: strings.of(map['category_name']?.toString() ?? ''),
       rating: strings.of(map['rating']?.toString() ?? '0'),
     );
-  }, (item) => item.name);
+  }, (item) => item.name, progress);
 }
 
 Future<CatalogIndex<T>> _download<T>(
   String url,
   T? Function(Map<String, dynamic> map) read,
   String Function(T item) nameOf,
+  SendPort? progress,
 ) async {
   final client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 15)
@@ -154,7 +191,10 @@ Future<CatalogIndex<T>> _download<T>(
       JsonDecoder((key, value) {
         if (key is int && value is Map<String, dynamic>) {
           final item = read(value);
-          if (item != null) items.add(item);
+          if (item != null) {
+            items.add(item);
+            if (items.length % 5000 == 0) progress?.send(items.length);
+          }
           return null;
         }
         return value;

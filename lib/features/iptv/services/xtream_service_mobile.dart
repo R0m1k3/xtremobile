@@ -672,6 +672,11 @@ class XtreamServiceMobile {
   CatalogIndex<model.Series>? _seriesIndex;
   Future<CatalogIndex<model.Series>>? _seriesIndexLoading;
 
+  /// Films (series) read so far while the catalogue is being indexed,
+  /// `null` the rest of the time.
+  final ValueNotifier<int?> movieIndexProgress = ValueNotifier(null);
+  final ValueNotifier<int?> seriesIndexProgress = ValueNotifier(null);
+
   String _apiUrl(String action) =>
       Uri.parse('$_baseUrl/player_api.php').replace(queryParameters: {
         'username': _username,
@@ -688,11 +693,18 @@ class XtreamServiceMobile {
       return Future.value(cached);
     }
     final url = _apiUrl('get_vod_streams');
-    return _movieIndexLoading ??= indexMoviesInBackground(url).then((index) {
+    if (_movieIndexLoading == null) movieIndexProgress.value = 0;
+    return _movieIndexLoading ??= indexMoviesInBackground(
+      url,
+      onProgress: (read) => movieIndexProgress.value = read,
+    ).then((index) {
       _movieIndex = index;
       if (kDebugMode) print('🔎 [Search] ${index.length} films indexed');
       return index;
-    }).whenComplete(() => _movieIndexLoading = null);
+    }).whenComplete(() {
+      _movieIndexLoading = null;
+      movieIndexProgress.value = null;
+    });
   }
 
   /// Same as [movieIndex] for series.
@@ -703,11 +715,18 @@ class XtreamServiceMobile {
       return Future.value(cached);
     }
     final url = _apiUrl('get_series');
-    return _seriesIndexLoading ??= indexSeriesInBackground(url).then((index) {
+    if (_seriesIndexLoading == null) seriesIndexProgress.value = 0;
+    return _seriesIndexLoading ??= indexSeriesInBackground(
+      url,
+      onProgress: (read) => seriesIndexProgress.value = read,
+    ).then((index) {
       _seriesIndex = index;
       if (kDebugMode) print('🔎 [Search] ${index.length} series indexed');
       return index;
-    }).whenComplete(() => _seriesIndexLoading = null);
+    }).whenComplete(() {
+      _seriesIndexLoading = null;
+      seriesIndexProgress.value = null;
+    });
   }
 
   /// Films whose name holds every word of [query]; films of

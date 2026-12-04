@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -32,6 +33,7 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
+  final FocusNode _searchBoxFocusNode = FocusNode(debugLabel: 'search box');
 
   // Data
   List<MapEntry<String, String>> _categories = [];
@@ -52,6 +54,9 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
   bool _searchFailed = false;
   Timer? _searchDebounce;
 
+  /// Titles read so far while the whole catalogue is being indexed.
+  ValueListenable<int?>? _catalogProgress;
+
   // State
   bool _isLoading = false;
 
@@ -70,6 +75,7 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
     _scrollController.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
+    _searchBoxFocusNode.dispose();
     _searchDebounce?.cancel();
     super.dispose();
   }
@@ -101,6 +107,8 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
     try {
       final service =
           await ref.read(mobileXtreamServiceProvider(widget.playlist).future);
+      if (mounted)
+        setState(() => _catalogProgress = service.seriesIndexProgress);
       // Inside a group: only its titles (already loaded). Otherwise the
       // whole catalogue, indexed in the background.
       final results = _selectedCategoryId != null
@@ -127,7 +135,7 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
   /// Ids of the French groups: their titles come first in the results.
   Set<String> get _homeCategoryIds => {
         for (final c in _categories)
-          if (GroupLabel.parse(c.value).isHome) c.key,
+          if (GroupLabel.parse(c.value).isFrench) c.key,
       };
 
   /// Starts indexing the catalogue as soon as the search opens, so the first
@@ -138,6 +146,8 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
       final service =
           await ref.read(mobileXtreamServiceProvider(widget.playlist).future);
       unawaited(service.seriesIndex().then((_) {}, onError: (_) {}));
+      if (mounted)
+        setState(() => _catalogProgress = service.seriesIndexProgress);
     } catch (_) {}
   }
 
@@ -311,6 +321,16 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
           // Only handle back if this tab is currently active (tab index 2)
           if (ref.read(mobileDashboardIndexProvider) != 2) return;
 
+          // TV, typing (keyboard already closed): Back only leaves the
+          // text and keeps the results; the next Back closes the search.
+          if (_isSearchEditing && FormFactors.of(context) == FormFactor.tv) {
+            CatalogHeader.leaveField(
+              _searchBoxFocusNode,
+              () => setState(() => _isSearchEditing = false),
+            );
+            return;
+          }
+
           if (_searchQuery.isNotEmpty || _isSearching) {
             _onSearchChanged('');
             _searchController.clear();
@@ -368,6 +388,7 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
                     onBack: _onBack,
                     searchController: _searchController,
                     searchFocusNode: _searchFocusNode,
+                    searchBoxFocusNode: _searchBoxFocusNode,
                     searchHint: _selectedCategoryId != null
                         ? 'Rechercher dans le groupe'
                         : 'Rechercher une série',
@@ -447,11 +468,13 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
                   ),
                 if (showingSearch && itemCount == 0)
                   SliverToBoxAdapter(
-                    child: _SearchState(
+                    child: CatalogSearchState(
                       searching: _isSearching,
                       failed: _searchFailed,
                       done: _searchResults != null,
                       emptyText: 'Aucune série trouvée',
+                      progress: _catalogProgress,
+                      unit: 'séries',
                     ),
                   ),
                 if (!_isLoading &&
@@ -472,57 +495,6 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// What the results area says while a search has nothing to show yet.
-class _SearchState extends StatelessWidget {
-  const _SearchState({
-    required this.searching,
-    required this.failed,
-    required this.done,
-    required this.emptyText,
-  });
-
-  final bool searching;
-  final bool failed;
-  final bool done;
-  final String emptyText;
-
-  @override
-  Widget build(BuildContext context) {
-    final String? text;
-    if (searching) {
-      text = 'Recherche dans tout le catalogue…';
-    } else if (failed) {
-      text = 'Catalogue indisponible, réessayez dans un instant';
-    } else if (done) {
-      text = emptyText;
-    } else {
-      text = null;
-    }
-    if (text == null) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.all(48),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (searching) ...[
-            const SizedBox(
-              width: 28,
-              height: 28,
-              child: CircularProgressIndicator(strokeWidth: 2.5),
-            ),
-            const SizedBox(height: 16),
-          ],
-          Text(
-            text,
-            textAlign: TextAlign.center,
-            style: TextStyle(color: AppDecorations.textSecondary(context)),
-          ),
-        ],
       ),
     );
   }

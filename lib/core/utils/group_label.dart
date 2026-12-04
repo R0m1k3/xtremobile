@@ -228,19 +228,50 @@ class GroupLabel {
     return name.toUpperCase().contains(home.toUpperCase());
   }
 
-  /// Groups of [home] first, then the others; each side keeps the order it
-  /// had (the provider's). With 900+ groups, the French ones would otherwise
-  /// sit far down the list.
+  /// A group of another country in French: `CA| GENERAL FR`,
+  /// `BELGIUM SERIES (FR)` (not `VOSTFR`).
+  bool get isFrenchSpeaking =>
+      !isHome && _frenchMark.hasMatch(name.toUpperCase());
+
+  static final RegExp _frenchMark = RegExp(r'(^|[^A-Z])FR([^A-Z]|$)');
+
+  /// Adult content (`FOR ADULTS`, `XXX`, `18+`), but not the cartoons of
+  /// `ADULT SWIM`.
+  bool get isAdult => _adult.hasMatch('${country ?? ''} $name'.toUpperCase());
+
+  static final RegExp _adult = RegExp(
+    r'\bADULTS?\b(?![\s-]*SWIM)|\bXXX\b|\b18\s*\+|\+\s*18\b',
+  );
+
+  /// Whether the group is French or in French: its titles come first in a
+  /// search.
+  bool get isFrench => isHome || isFrenchSpeaking;
+
+  /// Groups of [home] first, then those of other countries in French, then
+  /// the adult ones, then the rest; each part keeps the order it had (the
+  /// provider's). With 900+ groups, the French ones would otherwise sit far
+  /// down the list.
   static List<T> homeFirst<T>(
     Iterable<T> items,
     String Function(T item) nameOf,
   ) {
     final home = <T>[];
+    final french = <T>[];
+    final adult = <T>[];
     final others = <T>[];
     for (final item in items) {
-      (GroupLabel.parse(nameOf(item)).isHome ? home : others).add(item);
+      final label = GroupLabel.parse(nameOf(item));
+      if (label.isHome) {
+        home.add(item);
+      } else if (label.isFrenchSpeaking) {
+        french.add(item);
+      } else if (label.isAdult) {
+        adult.add(item);
+      } else {
+        others.add(item);
+      }
     }
-    return [...home, ...others];
+    return [...home, ...french, ...adult, ...others];
   }
 
   /// Country and tags on one quiet line (`France · VIP RAW`), `null` when

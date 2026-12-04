@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'package:xtremobile/core/theme/app_colors.dart';
+import 'package:xtremobile/core/theme/app_decorations.dart';
 import 'package:xtremobile/core/theme/app_theme.dart';
 import 'package:xtremobile/core/utils/form_factor.dart';
 import 'package:xtremobile/mobile/widgets/tv_focusable.dart';
@@ -58,6 +60,7 @@ class CatalogHeader extends StatelessWidget {
     required this.onBack,
     required this.searchController,
     required this.searchFocusNode,
+    required this.searchBoxFocusNode,
     required this.searchHint,
     required this.isSearchEditing,
     required this.isSearching,
@@ -77,6 +80,11 @@ class CatalogHeader extends StatelessWidget {
 
   final TextEditingController searchController;
   final FocusNode searchFocusNode;
+
+  /// TV: the box around the field. It takes the focus back whenever the
+  /// field stops being edited, so the remote is never left with nothing
+  /// focused (or trapped in the text).
+  final FocusNode searchBoxFocusNode;
   final String searchHint;
   final bool isSearchEditing;
   final bool isSearching;
@@ -88,6 +96,21 @@ class CatalogHeader extends StatelessWidget {
 
   /// Same insets as the Live TV tab on TV: clear of the overscan.
   static const tvPadding = EdgeInsets.fromLTRB(48, 16, 48, 0);
+
+  /// TV: hands the focus from the text to its box, then on toward
+  /// [toward] (the results below, the menu above).
+  static void leaveField(
+    FocusNode box,
+    VoidCallback onStopEditing, {
+    TraversalDirection? toward,
+  }) {
+    box.requestFocus();
+    onStopEditing();
+    if (toward == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (box.hasPrimaryFocus) box.focusInDirection(toward);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -109,26 +132,49 @@ class CatalogHeader extends StatelessWidget {
           Expanded(
             child: ExcludeFocus(
               excluding: tv && !isSearchEditing,
-              child: TextField(
-                controller: searchController,
-                focusNode: searchFocusNode,
-                readOnly: tv && !isSearchEditing,
-                cursorColor: AppColors.textPrimary,
-                style: AppTheme.body(fontSize: 16),
-                textInputAction: TextInputAction.search,
-                decoration: InputDecoration(
-                  hintText: searchHint,
-                  hintStyle:
-                      AppTheme.body(fontSize: 16, color: AppColors.textMuted),
-                  filled: false,
-                  border: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  isDense: true,
-                  contentPadding: EdgeInsets.zero,
+              child: Focus(
+                canRequestFocus: false,
+                skipTraversal: true,
+                // TV: arrows up/down and Back leave the text instead of
+                // moving its cursor, so the remote can always get out.
+                onKeyEvent: (node, event) {
+                  if (!tv || event is KeyUpEvent) return KeyEventResult.ignored;
+                  final key = event.logicalKey;
+                  TraversalDirection? toward;
+                  if (key == LogicalKeyboardKey.arrowDown) {
+                    toward = TraversalDirection.down;
+                  } else if (key == LogicalKeyboardKey.arrowUp) {
+                    toward = TraversalDirection.up;
+                  } else if (key != LogicalKeyboardKey.goBack &&
+                      key != LogicalKeyboardKey.escape) {
+                    return KeyEventResult.ignored;
+                  }
+                  leaveField(searchBoxFocusNode, onStopEditing, toward: toward);
+                  return KeyEventResult.handled;
+                },
+                child: TextField(
+                  controller: searchController,
+                  focusNode: searchFocusNode,
+                  readOnly: tv && !isSearchEditing,
+                  cursorColor: AppColors.textPrimary,
+                  style: AppTheme.body(fontSize: 16),
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    hintText: searchHint,
+                    hintStyle:
+                        AppTheme.body(fontSize: 16, color: AppColors.textMuted),
+                    filled: false,
+                    border: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    isDense: true,
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                  onChanged: onSearchChanged,
+                  onSubmitted: (_) => tv
+                      ? leaveField(searchBoxFocusNode, onStopEditing)
+                      : onStopEditing(),
                 ),
-                onChanged: onSearchChanged,
-                onSubmitted: (_) => onStopEditing(),
               ),
             ),
           ),
@@ -179,6 +225,7 @@ class CatalogHeader extends StatelessWidget {
             const SizedBox(height: 16),
             if (tv)
               TVFocusable(
+                focusNode: searchBoxFocusNode,
                 scale: 1.0,
                 borderRadius: BorderRadius.circular(12),
                 onPressed: () {
@@ -197,5 +244,93 @@ class CatalogHeader extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// What the results area of Films / Séries says while a search has nothing
+/// to show yet. While the whole catalogue is first downloaded (a minute on
+/// some TVs), [progress] counts the titles read so the screen visibly moves.
+class CatalogSearchState extends StatelessWidget {
+  const CatalogSearchState({
+    super.key,
+    required this.searching,
+    required this.failed,
+    required this.done,
+    required this.emptyText,
+    required this.unit,
+    this.progress,
+  });
+
+  final bool searching;
+  final bool failed;
+  final bool done;
+  final String emptyText;
+
+  /// `films`, `séries`.
+  final String unit;
+  final ValueListenable<int?>? progress;
+
+  @override
+  Widget build(BuildContext context) {
+    if (searching && progress != null) {
+      return ValueListenableBuilder<int?>(
+        valueListenable: progress!,
+        builder: (context, read, _) => _body(
+          context,
+          read == null
+              ? 'Recherche dans tout le catalogue…'
+              : read == 0
+                  ? 'Chargement du catalogue…'
+                  : 'Chargement du catalogue… ${thousands(read)} $unit',
+        ),
+      );
+    }
+    final String? text;
+    if (searching) {
+      text = 'Recherche dans tout le catalogue…';
+    } else if (failed) {
+      text = 'Catalogue indisponible, réessayez dans un instant';
+    } else if (done) {
+      text = emptyText;
+    } else {
+      text = null;
+    }
+    if (text == null) return const SizedBox.shrink();
+    return _body(context, text);
+  }
+
+  Widget _body(BuildContext context, String text) {
+    return Padding(
+      padding: const EdgeInsets.all(48),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (searching) ...[
+            const SizedBox(
+              width: 28,
+              height: 28,
+              child: CircularProgressIndicator(strokeWidth: 2.5),
+            ),
+            const SizedBox(height: 16),
+          ],
+          Text(
+            text,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppDecorations.textSecondary(context)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// `45000` → `45 000`.
+  static String thousands(int n) {
+    final digits = n.toString();
+    final out = StringBuffer();
+    for (var i = 0; i < digits.length; i++) {
+      if (i > 0 && (digits.length - i) % 3 == 0) out.write('\u202f');
+      out.write(digits[i]);
+    }
+    return out.toString();
   }
 }
