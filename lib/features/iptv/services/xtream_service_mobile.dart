@@ -841,6 +841,25 @@ class XtreamServiceMobile {
   }
 
   /// Clear cache
+  /// The subscription as the provider describes it (`player_api.php`
+  /// without an action), null when it does not answer.
+  Future<AccountInfo?> getAccountInfo() async {
+    try {
+      final response = await _dio.get(
+        '$_baseUrl/player_api.php',
+        queryParameters: {'username': _username, 'password': _password},
+        options: Options(receiveTimeout: const Duration(seconds: 10)),
+      );
+      final data = response.data;
+      if (data is Map && data['user_info'] is Map) {
+        return AccountInfo.fromJson(data['user_info'] as Map);
+      }
+    } catch (e) {
+      if (kDebugMode) print('❌ account info failed: $e');
+    }
+    return null;
+  }
+
   /// « Actualiser »: forgets everything, in memory and on disk.
   void clearCache() {
     clearCatalog();
@@ -904,6 +923,74 @@ class XtreamServiceMobile {
 
 /// `#### FRANCE VIP RAW ####`: a title some providers put at the top of each
 /// group as a fake channel. It has no stream, so it is never listed.
+/// What the provider says of the subscription.
+class AccountInfo {
+  const AccountInfo({
+    required this.status,
+    this.expiresAt,
+    this.isTrial = false,
+    this.activeConnections,
+    this.maxConnections,
+  });
+
+  factory AccountInfo.fromJson(Map<dynamic, dynamic> json) {
+    // Seconds since 1970, as a number or a string; null or 0 = no end date.
+    final seconds = int.tryParse(json['exp_date']?.toString() ?? '') ?? 0;
+    return AccountInfo(
+      status: json['status']?.toString() ?? '',
+      expiresAt: seconds > 0
+          ? DateTime.fromMillisecondsSinceEpoch(seconds * 1000)
+          : null,
+      isTrial: json['is_trial']?.toString() == '1',
+      activeConnections: int.tryParse(json['active_cons']?.toString() ?? ''),
+      maxConnections: int.tryParse(json['max_connections']?.toString() ?? ''),
+    );
+  }
+
+  /// `Active`, `Expired`, `Banned`, `Disabled`.
+  final String status;
+  final DateTime? expiresAt;
+  final bool isTrial;
+  final int? activeConnections;
+  final int? maxConnections;
+
+  /// « Actif », « Expiré »… in the interface's language.
+  String get statusLabel => switch (status.toLowerCase()) {
+        'active' => isTrial ? 'Essai' : 'Actif',
+        'expired' => 'Expiré',
+        'banned' => 'Bloqué',
+        'disabled' => 'Désactivé',
+        '' => 'Inconnu',
+        _ => status,
+      };
+
+  /// « Expire le 12/03/2027 (dans 98 jours) · 1 connexion sur 2 ».
+  String describe({DateTime? now}) {
+    final parts = <String>[];
+    final end = expiresAt;
+    if (end == null) {
+      parts.add('Sans date de fin');
+    } else {
+      String two(int n) => n.toString().padLeft(2, '0');
+      final date = '${two(end.day)}/${two(end.month)}/${end.year}';
+      final days = end.difference(now ?? DateTime.now()).inDays;
+      if (end.isBefore(now ?? DateTime.now())) {
+        parts.add('Expiré le $date');
+      } else if (days == 0) {
+        parts.add('Expire aujourd\'hui ($date)');
+      } else {
+        parts.add('Expire le $date (dans $days jour${days > 1 ? 's' : ''})');
+      }
+    }
+    final max = maxConnections;
+    if (max != null && max > 0) {
+      final used = activeConnections ?? 0;
+      parts.add('$used connexion${used > 1 ? 's' : ''} sur $max');
+    }
+    return parts.join(' · ');
+  }
+}
+
 bool isSeparatorChannel(String name) => _separator.hasMatch(name);
 
 final RegExp _separator = RegExp(r'^\s*(#{2,}|={3,}|-{3,}|\*{3,})');

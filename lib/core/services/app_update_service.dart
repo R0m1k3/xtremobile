@@ -1,0 +1,148 @@
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+
+/// A release newer than the installed app.
+class AppUpdate {
+  const AppUpdate({
+    required this.version,
+    required this.apkUrl,
+    required this.sizeBytes,
+  });
+
+  /// `1.11.0` (the release tag without its `v`).
+  final String version;
+  final String apkUrl;
+  final int sizeBytes;
+
+  String get sizeLabel => '${(sizeBytes / (1024 * 1024)).round()} Mo';
+}
+
+/// Negative when [a] is older than [b], zero when equal, positive when newer.
+/// `1.10.2` is newer than `1.9.12`; a build number (`+36`) or a `v` is
+/// ignored, a missing part counts as zero.
+int compareVersions(String a, String b) {
+  List<int> parts(String v) => v
+      .replaceFirst(RegExp(r'^[vV]'), '')
+      .split('+')
+      .first
+      .split('.')
+      .map((p) => int.tryParse(RegExp(r'^\d+').stringMatch(p) ?? '') ?? 0)
+      .toList();
+  final x = parts(a);
+  final y = parts(b);
+  for (var i = 0; i < x.length || i < y.length; i++) {
+    final diff = (i < x.length ? x[i] : 0) - (i < y.length ? y[i] : 0);
+    if (diff != 0) return diff;
+  }
+  return 0;
+}
+
+/// The update found in GitHub's answer for the latest release, or null when
+/// the installed version is already that one (or the release has no APK).
+AppUpdate? updateFromRelease(dynamic release, String installedVersion) {
+  if (release is! Map) return null;
+  final tag = release['tag_name']?.toString() ?? '';
+  if (tag.isEmpty || compareVersions(tag, installedVersion) <= 0) return null;
+  final assets = release['assets'];
+  if (assets is! List) return null;
+  for (final asset in assets) {
+    if (asset is! Map) continue;
+    final name = asset['name']?.toString() ?? '';
+    final url = asset['browser_download_url']?.toString() ?? '';
+    if (name.toLowerCase().endsWith('.apk') && url.startsWith('https://')) {
+      return AppUpdate(
+        version: tag.replaceFirst(RegExp(r'^[vV]'), ''),
+        apkUrl: url,
+        sizeBytes: int.tryParse(asset['size']?.toString() ?? '') ?? 0,
+      );
+    }
+  }
+  return null;
+}
+
+/// Finds, downloads and installs the app's own updates from its GitHub
+/// releases (every merge on main publishes `v<version>` with a signed APK),
+/// so a TV no longer needs a downloader app and a typed URL.
+class AppUpdateService {
+  AppUpdateService({Dio? dio}) : _dio = dio ?? Dio();
+
+  static const String latestReleaseUrl =
+      'https://api.github.com/repos/R0m1k3/xtremobile/releases/latest';
+
+  static const MethodChannel _channel = MethodChannel('xtremflow/update');
+
+  final Dio _dio;
+
+  /// Only Android can install an APK; elsewhere the update is only announced.
+  static bool get canInstallHere => Platform.isAndroid;
+
+  /// Null when up to date, or when GitHub cannot be reached: being offline
+  /// is not an error worth showing.
+  Future<AppUpdate?> check(String installedVersion) async {
+    try {
+      final response = await _dio.get<dynamic>(
+        latestReleaseUrl,
+        options: Options(
+          headers: {'Accept': 'application/vnd.github+json'},
+          sendTimeout: const Duration(seconds: 10),
+          receiveTimeout: const Duration(seconds: 10),
+        ),
+      );
+      return updateFromRelease(response.data, installedVersion);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Downloads the APK into the cache folder the system installer may read
+  /// (see `res/xml/update_paths.xml`). [onProgress] gets 0.0 → 1.0.
+  Future<File> download(
+    AppUpdate update, {
+    void Function(double progress)? onProgress,
+    CancelToken? cancelToken,
+  }) async {
+    final cache = await getTemporaryDirectory();
+    final folder = Directory('${cache.path}/updates');
+    // One update at a time: older downloads are only wasted storage.
+    if (await folder.exists()) await folder.delete(recursive: true);
+    await folder.create(recursive: true);
+
+    final file = File('${folder.path}/xtremobile-${update.version}.apk');
+    await _dio.download(
+      update.apkUrl,
+      file.path,
+      cancelToken: cancelToken,
+      options: Options(receiveTimeout: const Duration(minutes: 10)),
+      onReceiveProgress: (received, total) {
+        final size = total > 0 ? total : update.sizeBytes;
+        if (size > 0) onProgress?.call((received / size).clamp(0.0, 1.0));
+      },
+    );
+    return file;
+  }
+
+  /// Whether the system lets this app start an installation.
+  Future<bool> canInstall() async {
+    try {
+      return await _channel.invokeMethod<bool>('canInstall') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Opens the system screen that allows it; false when the device has none.
+  Future<bool> openInstallSettings() async {
+    try {
+      return await _channel.invokeMethod<bool>('openInstallSettings') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Hands [apk] to the system installer, which asks the user to confirm.
+  Future<void> install(File apk) =>
+      _channel.invokeMethod<bool>('install', {'path': apk.path});
+}
