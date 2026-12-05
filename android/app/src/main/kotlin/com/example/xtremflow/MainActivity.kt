@@ -17,6 +17,30 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
+        // Opens an address in whatever app the device has for it (a film's
+        // trailer in YouTube, else the browser).
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "xtremflow/system")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "openUrl") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val url = call.argument<String>("url")
+                if (url == null || !url.startsWith("https://")) {
+                    result.success(false)
+                    return@setMethodCallHandler
+                }
+                try {
+                    startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.success(false)
+                }
+            }
+
         // In-app update: hands the downloaded APK to the system installer.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "xtremflow/update")
             .setMethodCallHandler { call, result ->

@@ -4,6 +4,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:xtremobile/core/models/playlist_config.dart';
 import 'package:xtremobile/mobile/providers/mobile_xtream_providers.dart';
+import 'package:xtremobile/mobile/providers/library_providers.dart';
 import 'package:xtremobile/mobile/providers/mobile_settings_providers.dart';
 import 'package:xtremobile/features/iptv/screens/native_player_screen.dart';
 import 'package:xtremobile/core/theme/app_colors.dart';
@@ -131,9 +132,51 @@ class _MobileSeriesDetailScreenState
             child: IconButton(
               icon: const Icon(Icons.arrow_back, color: AppColors.onSurface),
               onPressed: () => Navigator.pop(context),
-              tooltip: 'Back',
+              tooltip: 'Retour',
             ),
           ),
+          actions: [
+            Consumer(
+              builder: (context, ref, _) {
+                final series = widget.series;
+                final inList = ref.watch(
+                  libraryProvider.select(
+                    (l) => l.inMyList(
+                      widget.playlist.id,
+                      LibraryItem.series,
+                      series.seriesId,
+                    ),
+                  ),
+                );
+                return Container(
+                  margin: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: inList ? AppColors.accentStrong : Colors.black45,
+                    shape: BoxShape.circle,
+                  ),
+                  child: IconButton(
+                    icon: Icon(
+                      inList ? Icons.check_rounded : Icons.add_rounded,
+                      color: AppColors.onSurface,
+                    ),
+                    tooltip: inList ? 'Retirer de ma liste' : 'Ma liste',
+                    onPressed: () =>
+                        ref.read(libraryProvider.notifier).toggleMyList(
+                              LibraryItem(
+                                kind: LibraryItem.series,
+                                id: series.seriesId,
+                                name: series.name,
+                                image: _seriesInfo?.coverUrl ?? series.cover,
+                                rating: series.rating,
+                                categoryId: series.categoryId,
+                                playlistId: widget.playlist.id,
+                              ),
+                            ),
+                  ),
+                );
+              },
+            ),
+          ],
           flexibleSpace: FlexibleSpaceBar(
             background: Stack(
               fit: StackFit.expand,
@@ -257,16 +300,20 @@ class _MobileSeriesDetailScreenState
                       selected: isSelected,
                       onSelected: (selected) {
                         if (selected) {
-                          setState(() => _selectedSeason = seasonNum.toString());
+                          setState(
+                              () => _selectedSeason = seasonNum.toString());
                         }
                       },
                       backgroundColor: isDark
                           ? AppColors.surfaceContainer
                           : AppColors.surfaceContainerHigh,
-                      selectedColor: isDark ? AppColors.onSurface : AppColors.primaryFill,
+                      selectedColor:
+                          isDark ? AppColors.onSurface : AppColors.primaryFill,
                       labelStyle: TextStyle(
                         color: isSelected
-                            ? (isDark ? AppColors.onPrimaryFixed : AppColors.onSurface)
+                            ? (isDark
+                                ? AppColors.onPrimaryFixed
+                                : AppColors.onSurface)
                             : (isDark
                                 ? AppColors.textSecondary
                                 : AppColors.outlineVariant),
@@ -330,8 +377,7 @@ class _MobileSeriesDetailScreenState
 
     // Calculate progress
     double progress = 0.0;
-    if (episode.duration > 0 &&
-        resumePos > 0) {
+    if (episode.duration > 0 && resumePos > 0) {
       progress = (resumePos / episode.duration).clamp(0.0, 1.0);
     }
 
@@ -360,6 +406,7 @@ class _MobileSeriesDetailScreenState
               // Every episode in viewing order: « Épisode suivant ».
               episodes: _allEpisodesInOrder(),
               seriesName: widget.series.name,
+              posterUrl: _seriesInfo?.coverUrl ?? widget.series.cover,
               // Pass explicit initial position for resume
               initialPosition:
                   resumePos > 0 ? Duration(seconds: resumePos) : null,

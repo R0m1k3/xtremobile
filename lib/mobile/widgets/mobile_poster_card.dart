@@ -21,6 +21,20 @@ class MobilePosterCard extends StatelessWidget {
   final bool isWatched;
   final IconData placeholderIcon;
 
+  /// 0 → 1: how far the film or the episode was watched. Draws a thin bar
+  /// at the foot of the artwork.
+  final double? progress;
+
+  /// Second line of the caption instead of year and rating (« S2 · E5 »,
+  /// « 34 min restantes »).
+  final String? caption;
+
+  /// Shows the caption on TV even when the card is not focused: a list of
+  /// things in progress is read at a glance, not card by card.
+  final bool captionAlwaysVisible;
+
+  final bool autofocus;
+
   const MobilePosterCard({
     super.key,
     required this.title,
@@ -31,9 +45,15 @@ class MobilePosterCard extends StatelessWidget {
     this.onLongPress,
     this.isWatched = false,
     this.placeholderIcon = Icons.movie_outlined,
+    this.progress,
+    this.caption,
+    this.captionAlwaysVisible = false,
+    this.autofocus = false,
   });
 
-  String get _meta => [
+  String get _meta => caption ?? _yearAndRating;
+
+  String get _yearAndRating => [
         if (year != null && year!.isNotEmpty) year!,
         if (rating != null && rating!.isNotEmpty) '$rating / 10',
       ].join(' · ');
@@ -45,6 +65,7 @@ class MobilePosterCard extends StatelessWidget {
     return TVFocusable(
       onPressed: onTap,
       onLongPress: onLongPress,
+      autofocus: autofocus,
       scale: 1.06,
       borderWidth: 4,
       borderRadius: BorderRadius.circular(10),
@@ -93,6 +114,11 @@ class MobilePosterCard extends StatelessWidget {
                         else
                           _placeholder(),
                         if (isWatched) const _WatchedMark(),
+                        if (progress != null)
+                          Align(
+                            alignment: Alignment.bottomCenter,
+                            child: _ProgressBar(progress!.clamp(0.0, 1.0)),
+                          ),
                       ],
                     ),
                   ),
@@ -101,7 +127,7 @@ class MobilePosterCard extends StatelessWidget {
               SizedBox(
                 height: AdaptiveGrid.posterCaption,
                 child: AnimatedOpacity(
-                  opacity: !tv || lit ? 1 : 0,
+                  opacity: !tv || lit || captionAlwaysVisible ? 1 : 0,
                   duration: AppTheme.durationFocus,
                   child: Padding(
                     padding: const EdgeInsets.only(top: 8),
@@ -185,6 +211,37 @@ class _WatchedMark extends StatelessWidget {
           shape: BoxShape.circle,
         ),
         child: const Icon(Icons.check, size: 14, color: AppColors.textPrimary),
+      ),
+    );
+  }
+}
+
+/// How far it was watched: a 4 dp bar on a dark track, inset from the foot
+/// of the artwork so the focus outline never covers it. Blue, the red being
+/// kept for the progress of live TV.
+class _ProgressBar extends StatelessWidget {
+  const _ProgressBar(this.value);
+
+  final double value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(2),
+        child: SizedBox(
+          width: double.infinity,
+          height: 4,
+          child: ColoredBox(
+            color: const Color(0xCC000000),
+            child: FractionallySizedBox(
+              alignment: Alignment.centerLeft,
+              widthFactor: value,
+              child: const ColoredBox(color: AppColors.accent),
+            ),
+          ),
+        ),
       ),
     );
   }

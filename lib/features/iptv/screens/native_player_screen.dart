@@ -16,6 +16,7 @@ import 'package:xtremobile/core/models/iptv_models.dart' as model;
 import 'package:xtremobile/core/models/playlist_config.dart';
 import 'package:xtremobile/features/iptv/services/northlive_service.dart';
 import 'package:xtremobile/features/iptv/services/xtream_service_mobile.dart';
+import 'package:xtremobile/mobile/providers/library_providers.dart';
 import 'package:xtremobile/mobile/providers/mobile_settings_providers.dart';
 import 'package:xtremobile/mobile/providers/mobile_xtream_providers.dart';
 
@@ -45,6 +46,10 @@ class NativePlayerScreen extends ConsumerStatefulWidget {
   /// Name of the series, shown under the episode title.
   final String? seriesName;
 
+  /// Poster of the film or of the series, kept with what is in progress
+  /// (« Reprendre »).
+  final String? posterUrl;
+
   // Experimental
 
   /// NorthLive channels: addresses come from [northliveCatalogProvider]
@@ -66,6 +71,7 @@ class NativePlayerScreen extends ConsumerStatefulWidget {
     this.episodeNum,
     this.episodes,
     this.seriesName,
+    this.posterUrl,
     this.northlive = false,
   });
 
@@ -311,6 +317,10 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     // Only start clock if setting is enabled (will check in build too, but timer can run)
     _startClock();
     _currentIndex = widget.initialIndex;
+    // After the first frame: a provider must not change while building.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _noteInLibrary();
+    });
 
     // Initialize media_kit player with potential software decoding fallback
     // 'hwdec': 'auto' tries hardware first, then software.
@@ -496,9 +506,8 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
             _reconnectLabel.value = null;
             // Smooth Loading: Hide loading screen AFTER playback actually starts
             // Faster hide for Live TV
-            final hideDelay = widget.streamType == model.StreamType.live
-                ? 300
-                : 1000;
+            final hideDelay =
+                widget.streamType == model.StreamType.live ? 300 : 1000;
             Future.delayed(Duration(milliseconds: hideDelay), () {
               if (mounted && _isPlaying) {
                 setState(() => _isLoading = false);
@@ -730,8 +739,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     // interruptions (notification shade, incoming-call banner, permission
     // dialog, split-screen resize). Treating it as "backgrounded" killed
     // playback every time the user swiped the shade down.
-    final isBackgrounded =
-        state == AppLifecycleState.paused ||
+    final isBackgrounded = state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached;
     if (!isBackgrounded) return;
@@ -857,6 +865,47 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     super.dispose();
   }
 
+  /// Records what is playing for « Reprendre »: the channel among the last
+  /// ones watched, the film or the episode among what was started.
+  void _noteInLibrary() {
+    if (widget.northlive) return;
+    final library = ref.read(libraryProvider.notifier);
+    final playlistId = widget.playlist.id;
+    if (_isLive) {
+      final channels = widget.channels;
+      final channel = channels != null && _currentIndex < channels.length
+          ? channels[_currentIndex]
+          : null;
+      library.noteChannel(
+        LibraryItem(
+          kind: LibraryItem.channel,
+          id: channel?.streamId ?? widget.streamId,
+          name: channel?.name ?? widget.title,
+          image: channel?.streamIcon ?? '',
+          categoryId: channel?.categoryId ?? '',
+          playlistId: playlistId,
+        ),
+      );
+      return;
+    }
+    final isEpisode = widget.streamType == model.StreamType.series;
+    library.noteStarted(
+      _contentId,
+      LibraryItem(
+        kind: isEpisode ? LibraryItem.episode : LibraryItem.movie,
+        id: widget.streamId,
+        name: widget.title,
+        image: widget.posterUrl ?? '',
+        extension: widget.containerExtension ?? '',
+        playlistId: playlistId,
+        seriesId: widget.seriesId?.toString() ?? '',
+        seriesName: widget.seriesName ?? '',
+        season: widget.season ?? 0,
+        episodeNum: widget.episodeNum ?? 0,
+      ),
+    );
+  }
+
   /// Get content ID for resume position storage
   String get _contentId {
     if (widget.streamType == model.StreamType.series &&
@@ -875,6 +924,10 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
   /// Save resume position when exiting player
   void _saveResumePositionOnExit() {
     if (widget.streamType == model.StreamType.live) return;
+    // The length gives « Reprendre » its progress bar.
+    ref
+        .read(libraryProvider.notifier)
+        .noteDuration(_contentId, _duration.inSeconds);
 
     debugPrint(
       'MediaKitPlayer: Saving position - pos: ${_position.inSeconds}s, dur: ${_duration.inSeconds}s, contentId: $_contentId',
@@ -1100,9 +1153,8 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
 
       // Si le player joue et la position avance : tout va bien, reset
       if (_isPlaying && _lastPositionChangeTime != null) {
-        final stallSecs = DateTime.now()
-            .difference(_lastPositionChangeTime!)
-            .inSeconds;
+        final stallSecs =
+            DateTime.now().difference(_lastPositionChangeTime!).inSeconds;
         if (stallSecs < 5) return; // Position avance normalement
       }
 
@@ -1145,9 +1197,9 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
       // mpv's first request skips resolution and the TCP/TLS handshake.
       // Capped hard: playback must never wait more than a moment on this.
       await _xtreamService!.prewarmHost().timeout(
-        const Duration(milliseconds: 1500),
-        onTimeout: () {},
-      );
+            const Duration(milliseconds: 1500),
+            onTimeout: () {},
+          );
 
       await _loadStream();
     } catch (e) {
@@ -1365,8 +1417,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     final count = widget.channels!.length;
     final index = ((_currentIndex + delta) % count + count) % count;
     final now = DateTime.now();
-    final rapid =
-        _lastZapAt != null &&
+    final rapid = _lastZapAt != null &&
         now.difference(_lastZapAt!) < const Duration(milliseconds: 400);
     _lastZapAt = now;
     if (!rapid && !(_zapTimer?.isActive ?? false)) {
@@ -1402,6 +1453,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
       // on the button just pressed). Touch: the controls.
       if (_osd == _Osd.hidden) _osd = _Osd.info;
     });
+    _noteInLibrary();
     _resetControlsTimer();
     _loadStream();
   }
@@ -1461,8 +1513,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_channelListScrollController.hasClients) return;
       const itemHeight = ChannelListPlate.itemExtent;
-      final offset =
-          (_currentIndex * itemHeight) -
+      final offset = (_currentIndex * itemHeight) -
           (_channelListScrollController.position.viewportDimension / 2) +
           (itemHeight / 2);
       _channelListScrollController.animateTo(
@@ -1552,6 +1603,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
           episodeNum: next.episodeNum,
           episodes: widget.episodes,
           seriesName: widget.seriesName,
+          posterUrl: widget.posterUrl,
         ),
       ),
     );
@@ -1569,8 +1621,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     }
     final se = 'S${widget.season} · É${widget.episodeNum}';
     final episodeTitle = _currentEpisode?.title.trim() ?? '';
-    final meaningful =
-        episodeTitle.isNotEmpty &&
+    final meaningful = episodeTitle.isNotEmpty &&
         !episodeTitle.toLowerCase().contains(series.toLowerCase()) &&
         !RegExp(
           r'^(episode|épisode|ep\.?|e)\s*\d+$',
@@ -2012,14 +2063,16 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
   /// Buttons separated by 10 dp: the lit halo (8 dp, ×1.06) stays clear of
   /// its neighbours.
   static List<Widget> _spaced(List<Widget> items) => [
-    for (var i = 0; i < items.length; i++) ...[
-      if (i > 0 && items[i] is! OsdSeparator && items[i - 1] is! OsdSeparator)
-        const SizedBox(width: 10),
-      if (items[i] is OsdSeparator) const SizedBox(width: 6),
-      items[i],
-      if (items[i] is OsdSeparator) const SizedBox(width: 6),
-    ],
-  ];
+        for (var i = 0; i < items.length; i++) ...[
+          if (i > 0 &&
+              items[i] is! OsdSeparator &&
+              items[i - 1] is! OsdSeparator)
+            const SizedBox(width: 10),
+          if (items[i] is OsdSeparator) const SizedBox(width: 6),
+          items[i],
+          if (items[i] is OsdSeparator) const SizedBox(width: 6),
+        ],
+      ];
 
   List<Widget> _buildTvOsd(String aspectMode) {
     if (!_showControls) return const [];
@@ -2201,8 +2254,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
                           OsdButton(
                             key: const ValueKey('osd-next-episode'),
                             icon: Icons.skip_next_rounded,
-                            label:
-                                'Épisode suivant · '
+                            label: 'Épisode suivant · '
                                 'S${nextEpisode.season} É${nextEpisode.episodeNum}',
                             onPressed: _playNextEpisode,
                             onFocus: _resetControlsTimer,
@@ -2234,8 +2286,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
       topTitle = _channelNumber.isEmpty ? name : '$_channelNumber · $name';
     } else {
       final (title, _) = _vodTitles;
-      topTitle =
-          widget.streamType == model.StreamType.series &&
+      topTitle = widget.streamType == model.StreamType.series &&
               widget.season != null &&
               widget.episodeNum != null &&
               (widget.seriesName?.isNotEmpty ?? false)
@@ -2596,10 +2647,10 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
   }
 
   static String _formatLabel(String mode) => switch (mode) {
-    'cover' => 'Zoom',
-    'fill' => 'Étirer',
-    _ => 'Original',
-  };
+        'cover' => 'Zoom',
+        'fill' => 'Étirer',
+        _ => 'Original',
+      };
 
   /// Original → Zoom → Étirer. [announce]: a toast says the new format (key
   /// A / 1, touch); on TV the lit button already shows it.
@@ -2662,7 +2713,7 @@ class _StatsOverlayWidgetState extends ConsumerState<StatsOverlayWidget> {
       hw = (await platform?.getProperty('hwdec-current') as String?) ?? '';
       cache =
           (await platform?.getProperty('demuxer-cache-duration') as String?) ??
-          '';
+              '';
       fps = (await platform?.getProperty('container-fps') as String?) ?? '';
     } catch (_) {}
     if (!mounted) return;
@@ -2671,13 +2722,12 @@ class _StatsOverlayWidgetState extends ConsumerState<StatsOverlayWidget> {
     final decoder = hw.isNotEmpty && hw != 'no'
         ? '$hw (matériel)'
         : codec == null || codec.isEmpty
-        ? 'logiciel'
-        : 'logiciel · $codec';
+            ? 'logiciel'
+            : 'logiciel · $codec';
 
     final cacheSecs = double.tryParse(cache);
     final ahead = state.buffer - state.position;
-    final seconds =
-        cacheSecs ??
+    final seconds = cacheSecs ??
         (ahead > Duration.zero ? ahead.inMilliseconds / 1000 : 0.0);
     final buffer = '${seconds.toStringAsFixed(1).replaceAll('.', ',')} s';
 
