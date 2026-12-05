@@ -12,6 +12,7 @@ import '../models/xtream_models.dart' as model;
 import 'package:xtremobile/core/api/dns_resolver.dart';
 import 'package:xtremobile/core/models/playlist_config.dart';
 import 'xmltv_service.dart';
+import 'package:xtremobile/core/models/vod_info.dart';
 import 'catalog_cache.dart';
 import 'catalog_search.dart';
 import 'package:xtremobile/core/utils/perf_log.dart';
@@ -841,6 +842,36 @@ class XtreamServiceMobile {
   }
 
   /// Clear cache
+  /// The film's page (plot, cast, length, trailer), null when the provider
+  /// has nothing. Kept in memory: going back to a film does not ask again.
+  Future<VodInfo?> getVodInfo(String streamId) async {
+    final known = _vodInfo[streamId];
+    if (known != null) return known;
+    try {
+      final response = await _dio.get(
+        '$_baseUrl/player_api.php',
+        queryParameters: {
+          'username': _username,
+          'password': _password,
+          'action': 'get_vod_info',
+          'vod_id': streamId,
+        },
+        options: Options(receiveTimeout: const Duration(seconds: 12)),
+      );
+      final data = response.data;
+      if (data is Map && data['info'] is Map) {
+        final info = VodInfo.fromJson(data);
+        if (_vodInfo.length >= 50) _vodInfo.remove(_vodInfo.keys.first);
+        return _vodInfo[streamId] = info;
+      }
+    } catch (e) {
+      if (kDebugMode) print('❌ vod info failed: $e');
+    }
+    return null;
+  }
+
+  final Map<String, VodInfo> _vodInfo = {};
+
   /// The subscription as the provider describes it (`player_api.php`
   /// without an action), null when it does not answer.
   Future<AccountInfo?> getAccountInfo() async {
@@ -872,6 +903,7 @@ class XtreamServiceMobile {
     _inFlightBatches.clear();
     _movieIndex = null;
     _seriesIndex = null;
+    _vodInfo.clear();
     _memory.clear();
     _catalogLoading.clear();
   }

@@ -16,7 +16,7 @@ import 'package:xtremobile/core/models/playlist_config.dart';
 import 'package:xtremobile/mobile/providers/mobile_settings_providers.dart';
 import 'package:xtremobile/mobile/providers/mobile_xtream_providers.dart';
 import 'package:xtremobile/core/models/iptv_models.dart' as model;
-import 'package:xtremobile/features/iptv/screens/native_player_screen.dart';
+import 'package:xtremobile/features/iptv/screens/mobile_movie_detail_screen.dart';
 import 'package:xtremobile/core/theme/app_colors.dart';
 
 class MobileMoviesTab extends ConsumerStatefulWidget {
@@ -253,16 +253,14 @@ class _MobileMoviesTabState extends ConsumerState<MobileMoviesTab>
     return originalUrl;
   }
 
+  /// Opens the film's page (plot, length, cast): it plays from there.
   void _playMovie(BuildContext context, model.VodItem movie) {
     Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (context) => NativePlayerScreen(
-          streamId: movie.streamId,
-          title: movie.name,
+      MaterialPageRoute<void>(
+        builder: (context) => MobileMovieDetailScreen(
+          movie: movie,
           playlist: widget.playlist,
-          streamType: model.StreamType.vod,
-          containerExtension: movie.containerExtension,
         ),
       ),
     );

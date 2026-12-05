@@ -25,7 +25,13 @@ const _destinations = [
   _Destination('Films', Icons.movie_outlined, Icons.movie),
   _Destination('Séries', Icons.layers_outlined, Icons.layers),
   _Destination('Réglages', Icons.settings_outlined, Icons.settings),
+  _Destination('Reprendre', Icons.history_rounded, Icons.history_rounded),
 ];
+
+/// Tabs in the order they are shown. « Reprendre » was added after the
+/// others and keeps the last index of the dashboard's stack (the tabs test
+/// their own index), but sits before Réglages.
+const _navOrder = [0, 1, 2, 4, 3];
 
 /// App shell. One structure per form factor:
 /// * TV — a menu bar on top (up from the first row, or Back);
@@ -58,7 +64,7 @@ class MobileScaffold extends ConsumerWidget {
                   currentIndex: currentIndex,
                   onIndexChanged: onIndexChanged,
                   onSearch: () {
-                    if (currentIndex == 3) onIndexChanged(0);
+                    if (currentIndex >= 3) onIndexChanged(0);
                     ref.read(tabSearchRequestProvider.notifier).state++;
                   },
                 ),
@@ -73,15 +79,15 @@ class MobileScaffold extends ConsumerWidget {
           body: Row(
             children: [
               NavigationRail(
-                selectedIndex: currentIndex,
-                onDestinationSelected: onIndexChanged,
+                selectedIndex: _navOrder.indexOf(currentIndex),
+                onDestinationSelected: (i) => onIndexChanged(_navOrder[i]),
                 groupAlignment: -1,
                 leading: const Padding(
                   padding: EdgeInsets.only(top: 12, bottom: 16),
                   child: XtremFlowMark(height: 30),
                 ),
                 destinations: [
-                  for (final d in _destinations)
+                  for (final d in _navOrder.map((i) => _destinations[i]))
                     NavigationRailDestination(
                       icon: Icon(d.icon),
                       selectedIcon: Icon(d.selectedIcon),
@@ -99,10 +105,10 @@ class MobileScaffold extends ConsumerWidget {
           backgroundColor: Colors.transparent,
           body: AmbientBackground(child: child),
           bottomNavigationBar: NavigationBar(
-            selectedIndex: currentIndex,
-            onDestinationSelected: onIndexChanged,
+            selectedIndex: _navOrder.indexOf(currentIndex),
+            onDestinationSelected: (i) => onIndexChanged(_navOrder[i]),
             destinations: [
-              for (final d in _destinations)
+              for (final d in _navOrder.map((i) => _destinations[i]))
                 NavigationDestination(
                   icon: Icon(d.icon),
                   selectedIcon: Icon(d.selectedIcon),
@@ -213,7 +219,7 @@ class _TvTopMenuState extends State<_TvTopMenu> {
               // The tabs sit in a glass capsule, tvOS style.
               _GlassCapsule(
                 children: [
-                  for (var i = 0; i < 3; i++) ...[
+                  for (final i in const [0, 1, 2, 4]) ...[
                     if (i > 0) const SizedBox(width: 4),
                     item(i),
                   ],

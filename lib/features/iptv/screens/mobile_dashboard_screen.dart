@@ -8,6 +8,7 @@ import 'package:xtremobile/features/iptv/widgets/mobile_live_tv_tab.dart';
 import 'package:xtremobile/features/iptv/widgets/mobile_movies_tab.dart';
 import 'package:xtremobile/features/iptv/widgets/mobile_series_tab.dart';
 import 'package:xtremobile/features/iptv/widgets/mobile_settings_tab.dart';
+import 'package:xtremobile/features/iptv/widgets/mobile_resume_tab.dart';
 import 'package:xtremobile/features/iptv/widgets/app_update_dialog.dart';
 import 'package:xtremobile/mobile/providers/mobile_xtream_providers.dart';
 
@@ -88,6 +89,14 @@ class _MobileDashboardScreenState extends ConsumerState<MobileDashboardScreen> {
               3,
               () => MobileSettingsTab(
                 key: const PageStorageKey('settings_tab'),
+                playlist: widget.playlist,
+              ),
+            ),
+            // Tab 4: Reprendre (shown before Réglages, see mobile_scaffold)
+            _lazy(
+              MobileResumeTab.tabIndex,
+              () => MobileResumeTab(
+                key: const PageStorageKey('resume_tab'),
                 playlist: widget.playlist,
               ),
             ),
