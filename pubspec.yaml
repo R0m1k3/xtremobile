@@ -1,7 +1,7 @@
 name: xtremobile
 description: High-performance IPTV application (Android, iPhone, iPad) with Xtream Codes API
 publish_to: 'none'
-version: 1.14.0+41
+version: 1.15.0+42
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -59,6 +59,7 @@ dependencies:
   # À relâcher le jour où le workflow iOS utilisera un Xcode >= 26.1.
   device_info_plus: 12.3.0
   flutter_cache_manager: ^3.4.1
+  qr: ^3.0.3
   
 
 
