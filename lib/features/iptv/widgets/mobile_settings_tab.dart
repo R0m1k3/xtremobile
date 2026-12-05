@@ -9,6 +9,9 @@ import 'package:xtremobile/mobile/widgets/tv_focusable.dart';
 import 'package:xtremobile/mobile/widgets/mobile_scaffold.dart';
 import 'package:xtremobile/core/widgets/xtremflow_mark.dart';
 import 'package:xtremobile/core/utils/form_factor.dart';
+import 'package:xtremobile/core/models/playlist_config.dart';
+import 'package:xtremobile/core/services/app_update_service.dart';
+import 'package:xtremobile/features/iptv/widgets/app_update_dialog.dart';
 import 'package:xtremobile/core/utils/perf_log.dart';
 import 'package:xtremobile/core/theme/app_decorations.dart';
 import 'package:xtremobile/core/theme/app_theme.dart';
@@ -22,7 +25,10 @@ final appVersionProvider = FutureProvider<String>((ref) async {
 });
 
 class MobileSettingsTab extends ConsumerStatefulWidget {
-  const MobileSettingsTab({super.key});
+  const MobileSettingsTab({super.key, this.playlist});
+
+  /// The open playlist, for its subscription line.
+  final PlaylistConfig? playlist;
 
   @override
   ConsumerState<MobileSettingsTab> createState() => _MobileSettingsTabState();
@@ -126,6 +132,8 @@ class _MobileSettingsTabState extends ConsumerState<MobileSettingsTab> {
           ),
 
           const SizedBox(height: 16),
+
+          ..._buildAccountAndUpdate(),
 
           // === APPARENCE ===
           _buildSectionHeader('Apparence'),
@@ -371,6 +379,61 @@ class _MobileSettingsTabState extends ConsumerState<MobileSettingsTab> {
   }
 
   // === UI BUILDERS ===
+
+  /// Subscription of the open playlist, and the app's own update.
+  List<Widget> _buildAccountAndUpdate() {
+    final playlist = widget.playlist;
+    final account = playlist == null
+        ? null
+        : ref.watch(mobileAccountInfoProvider(playlist));
+    final update = ref.watch(appUpdateProvider);
+    final installed = ref.watch(appVersionProvider).valueOrNull;
+
+    return [
+      _buildSectionHeader('Application'),
+      if (account != null)
+        _buildSettingItem(
+          icon: Icons.card_membership,
+          title: 'Abonnement',
+          subtitle: account.when(
+            data: (info) => info == null
+                ? 'Le fournisseur ne donne pas cette information'
+                : info.describe(),
+            loading: () => 'Lecture…',
+            error: (_, __) => 'Le fournisseur ne répond pas',
+          ),
+          value: account.valueOrNull?.statusLabel ?? '',
+          onTap: () => ref.invalidate(mobileAccountInfoProvider(playlist!)),
+        ),
+      _buildSettingItem(
+        icon: Icons.system_update_alt,
+        title: 'Mise à jour',
+        subtitle: update.when(
+          data: (u) => u == null
+              ? 'Version ${installed ?? ''} installée, la plus récente'
+              : AppUpdateService.canInstallHere
+                  ? 'Version ${u.version} disponible (${u.sizeLabel})'
+                  : 'Version ${u.version} disponible',
+          loading: () => 'Recherche…',
+          error: (_, __) => 'Vérification impossible',
+        ),
+        value: update.valueOrNull == null
+            ? 'Vérifier'
+            : AppUpdateService.canInstallHere
+                ? 'Installer'
+                : '',
+        onTap: () {
+          final available = update.valueOrNull;
+          if (available != null && AppUpdateService.canInstallHere) {
+            showAppUpdateDialog(context, ref, available);
+          } else {
+            ref.invalidate(appUpdateProvider);
+          }
+        },
+      ),
+      const SizedBox(height: 24),
+    ];
+  }
 
   /// Last measured loading times ([PerfLog]): names what is slow on this
   /// device, and shows what a version gained.

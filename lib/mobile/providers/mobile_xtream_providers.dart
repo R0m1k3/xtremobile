@@ -125,6 +125,15 @@ final channelNowProvider = FutureProvider.autoDispose
     });
 
 /// Mobile-specific series categories provider
+/// The subscription (status, end date, connections), for Réglages.
+final mobileAccountInfoProvider = FutureProvider.autoDispose
+    .family<AccountInfo?, PlaylistConfig>((ref, playlist) async {
+      final service = await ref.watch(
+        mobileXtreamServiceProvider(playlist).future,
+      );
+      return service.getAccountInfo();
+    });
+
 final mobileSeriesCategoriesProvider =
     FutureProvider.family<List<model.Category>, PlaylistConfig>((
       ref,

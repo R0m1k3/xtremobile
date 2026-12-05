@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Seul dossier que l'installateur du système peut lire : l'APK de mise à
+     jour téléchargé par l'appli (cache/updates). -->
+<paths>
+    <cache-path name="updates" path="updates/" />
+</paths>

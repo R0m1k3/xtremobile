@@ -8,6 +8,7 @@ import 'package:xtremobile/features/iptv/widgets/mobile_live_tv_tab.dart';
 import 'package:xtremobile/features/iptv/widgets/mobile_movies_tab.dart';
 import 'package:xtremobile/features/iptv/widgets/mobile_series_tab.dart';
 import 'package:xtremobile/features/iptv/widgets/mobile_settings_tab.dart';
+import 'package:xtremobile/features/iptv/widgets/app_update_dialog.dart';
 import 'package:xtremobile/mobile/providers/mobile_xtream_providers.dart';
 
 class MobileDashboardScreen extends ConsumerStatefulWidget {
@@ -25,6 +26,17 @@ class MobileDashboardScreen extends ConsumerStatefulWidget {
 
 class _MobileDashboardScreenState extends ConsumerState<MobileDashboardScreen> {
   final Set<int> _opened = {};
+
+  @override
+  void initState() {
+    super.initState();
+    // Once the first screen is up, not in its way.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future<void>.delayed(const Duration(seconds: 3), () {
+        if (mounted) offerUpdateAtLaunch(context, ref);
+      });
+    });
+  }
 
   Widget _lazy(int index, Widget Function() build) =>
       _opened.contains(index) ? build() : const SizedBox.shrink();
@@ -74,8 +86,9 @@ class _MobileDashboardScreenState extends ConsumerState<MobileDashboardScreen> {
             // Tab 3: Settings - stays alive to preserve settings scroll position
             _lazy(
               3,
-              () => const MobileSettingsTab(
-                key: PageStorageKey('settings_tab'),
+              () => MobileSettingsTab(
+                key: const PageStorageKey('settings_tab'),
+                playlist: widget.playlist,
               ),
             ),
           ],
