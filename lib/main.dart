@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:xtremobile/core/utils/form_factor.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,7 +17,21 @@ import 'core/utils/perf_log.dart';
 
 /// Android-optimized entry point for XtremFlow IPTV
 /// No authentication - direct access to playlist selection
-void main() async {
+void main() {
+  if (!kReleaseMode) {
+    _start();
+    return;
+  }
+  // Release: nothing is written to the device log (the code has about a
+  // hundred `print`, each one a write on a TV's slow storage).
+  debugPrint = (String? message, {int? wrapWidth}) {};
+  runZoned(
+    _start,
+    zoneSpecification: ZoneSpecification(print: (_, __, ___, ____) {}),
+  );
+}
+
+Future<void> _start() async {
   StartupProfiler.start('app_init');
 
   WidgetsFlutterBinding.ensureInitialized();

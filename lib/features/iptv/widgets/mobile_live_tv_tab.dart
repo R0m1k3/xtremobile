@@ -15,7 +15,6 @@ import 'package:xtremobile/core/utils/category_sort.dart';
 import 'package:xtremobile/core/utils/form_factor.dart';
 import 'package:xtremobile/core/utils/group_label.dart';
 import 'package:xtremobile/features/iptv/screens/northlive_screen.dart';
-import 'package:xtremobile/features/iptv/screens/lite_player_screen.dart';
 import 'package:xtremobile/features/iptv/screens/native_player_screen.dart';
 import 'package:xtremobile/features/iptv/widgets/channel_preview.dart';
 import 'package:xtremobile/features/iptv/widgets/live_widgets.dart';
@@ -1160,13 +1159,7 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
     List<Channel> channels,
     int index,
   ) async {
-    final settings = ref.read(mobileSettingsProvider);
     final playlist = widget.playlist;
-
-    // Channels with forced deinterlacing use the lite player.
-    final forceDeinterlace = settings.deinterlacedChannels.contains(
-      channel.streamId,
-    );
 
     // Free the preview's connection first: many subscriptions allow only one.
     await _previewKey.currentState?.release();
@@ -1175,24 +1168,14 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
     await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => forceDeinterlace
-            ? LitePlayerScreen(
-                streamId: channel.streamId,
-                title: channel.name,
-                playlist: playlist,
-                streamType: StreamType.live,
-                channels: channels,
-                initialIndex: index,
-              )
-            : NativePlayerScreen(
-                streamId: channel.streamId,
-                title: channel.name,
-                playlist: playlist,
-                streamType: StreamType.live,
-                channels: channels,
-                initialIndex: index,
-                forceDeinterlace: false,
-              ),
+        builder: (context) => NativePlayerScreen(
+          streamId: channel.streamId,
+          title: channel.name,
+          playlist: playlist,
+          streamType: StreamType.live,
+          channels: channels,
+          initialIndex: index,
+        ),
       ),
     );
 
