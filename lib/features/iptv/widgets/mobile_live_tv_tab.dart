@@ -14,6 +14,7 @@ import 'package:xtremobile/core/theme/app_theme.dart';
 import 'package:xtremobile/core/utils/category_sort.dart';
 import 'package:xtremobile/core/utils/form_factor.dart';
 import 'package:xtremobile/core/utils/group_label.dart';
+import 'package:xtremobile/features/iptv/screens/mobile_guide_screen.dart';
 import 'package:xtremobile/features/iptv/screens/northlive_screen.dart';
 import 'package:xtremobile/features/iptv/screens/native_player_screen.dart';
 import 'package:xtremobile/features/iptv/widgets/channel_preview.dart';
@@ -395,6 +396,12 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
                     ),
                     const SizedBox(width: 12),
                     _TvIconButton(
+                      icon: Icons.calendar_view_day_rounded,
+                      label: 'Guide TV',
+                      onPressed: _openGuide,
+                    ),
+                    const SizedBox(width: 12),
+                    _TvIconButton(
                       icon: Icons.satellite_alt_rounded,
                       label: 'NorthLive',
                       onPressed: _openNorthlive,
@@ -647,6 +654,28 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
     );
   }
 
+  Widget _guideButton() => IconButton(
+        tooltip: 'Guide TV',
+        onPressed: _openGuide,
+        icon: const Icon(
+          Icons.calendar_view_day_rounded,
+          color: AppColors.textSecondary,
+        ),
+      );
+
+  Future<void> _openGuide() async {
+    // The guide opens channels in the player: no preview behind it.
+    await _previewKey.currentState?.release();
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => MobileGuideScreen(playlist: widget.playlist),
+      ),
+    );
+    _previewKey.currentState?.resume();
+  }
+
   Widget _northliveButton() => IconButton(
         tooltip: 'NorthLive',
         onPressed: _openNorthlive,
@@ -692,7 +721,7 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
         slivers: [
           _largeTitleBar(
             'Direct',
-            actions: [_northliveButton(), _refreshButton()],
+            actions: [_guideButton(), _northliveButton(), _refreshButton()],
           ),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
@@ -943,6 +972,7 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
                                 style: AppTheme.display(fontSize: 32),
                               ),
                             ),
+                            _guideButton(),
                             _northliveButton(),
                             _refreshButton(),
                           ],
