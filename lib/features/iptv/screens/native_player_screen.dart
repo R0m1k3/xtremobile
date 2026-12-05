@@ -73,7 +73,12 @@ class NativePlayerScreen extends ConsumerStatefulWidget {
     this.seriesName,
     this.posterUrl,
     this.northlive = false,
+    this.replayUrl,
   });
+
+  /// Catch-up: plays this recording (seekable, like a film) instead of
+  /// [streamId]'s stream, and keeps it out of « Reprendre ».
+  final String? replayUrl;
 
   final Duration? initialPosition;
 
@@ -562,7 +567,8 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
                 now.difference(_lastSaveTime!) > const Duration(seconds: 10)) {
               _lastSaveTime = now;
               // Don't save if < 30s or > 95%
-              if (position.inSeconds > 30 &&
+              if (widget.replayUrl == null &&
+                  position.inSeconds > 30 &&
                   _duration.inSeconds > 0 &&
                   position.inSeconds / _duration.inSeconds < 0.95) {
                 ref
@@ -882,7 +888,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
   /// Records what is playing for « Reprendre »: the channel among the last
   /// ones watched, the film or the episode among what was started.
   void _noteInLibrary() {
-    if (widget.northlive) return;
+    if (widget.northlive || widget.replayUrl != null) return;
     final library = ref.read(libraryProvider.notifier);
     final playlistId = widget.playlist.id;
     if (_isLive) {
@@ -938,6 +944,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
   /// Save resume position when exiting player
   void _saveResumePositionOnExit() {
     if (widget.streamType == model.StreamType.live) return;
+    if (widget.replayUrl != null) return;
     // The length gives « Reprendre » its progress bar.
     ref
         .read(libraryProvider.notifier)
@@ -1295,6 +1302,8 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
         _northliveLast = Duration.zero;
         httpHeaders = server.headers;
         _scheduleTokenRenewal(server.expiresAt);
+      } else if (widget.replayUrl != null) {
+        streamUrl = widget.replayUrl!;
       } else if (widget.streamType == model.StreamType.live) {
         streamUrl = _xtreamService!.getLiveStreamUrl(currentStreamId);
       } else if (widget.streamType == model.StreamType.vod) {
@@ -1364,7 +1373,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
             'MediaKitPlayer: Using explicit initial position: ${widget.initialPosition!.inSeconds}s',
           );
           _seekToResume(widget.initialPosition!.inSeconds);
-        } else {
+        } else if (widget.replayUrl == null) {
           // Priority 2: Internal lookup (fallback)
           final resumePos = ref
               .read(mobileWatchHistoryProvider)
@@ -1607,7 +1616,8 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     if (_isPlaying) {
       _player.pause();
       // Save position on pause
-      if (widget.streamType != model.StreamType.live) {
+      if (widget.streamType != model.StreamType.live &&
+          widget.replayUrl == null) {
         ref
             .read(mobileWatchHistoryProvider.notifier)
             .saveResumePosition(_contentId, _position.inSeconds);

@@ -13,6 +13,7 @@ import 'package:xtremobile/core/api/dns_resolver.dart';
 import 'package:xtremobile/core/models/playlist_config.dart';
 import 'xmltv_service.dart';
 import 'package:xtremobile/core/models/vod_info.dart';
+import 'package:xtremobile/core/models/epg_programme.dart';
 import 'catalog_cache.dart';
 import 'catalog_search.dart';
 import 'package:xtremobile/core/utils/perf_log.dart';
@@ -950,6 +951,7 @@ class XtreamServiceMobile {
     _movieIndex = null;
     _seriesIndex = null;
     _channelSearchIndex = null;
+    _guide.clear();
     _vodInfo.clear();
     _memory.clear();
     _catalogLoading.clear();
@@ -963,6 +965,57 @@ class XtreamServiceMobile {
   }
 
   /// Get Live Stream URL
+  /// A recording of [programme] on [streamId] (catch-up), when the provider
+  /// keeps one. Xtream's form: `timeshift/<user>/<pass>/<minutes>/<start>/<id>`.
+  String? getReplayUrl(String streamId, EpgProgramme programme) {
+    final start = programme.archiveStart;
+    if (start.isEmpty) return null;
+    final minutes = programme.length.inMinutes.clamp(1, 24 * 60);
+    return '$_baseUrl/timeshift/$_username/$_password/$minutes/$start/'
+        '$streamId.ts';
+  }
+
+  final Map<String, ({DateTime at, List<EpgProgramme> list})> _guide = {};
+
+  /// The whole guide the provider has for [streamId] (past days with their
+  /// catch-up mark, then the days to come), kept 30 min. Falls back to
+  /// `get_short_epg` (what is coming only) when the table is empty.
+  Future<List<EpgProgramme>> getEpgTable(String streamId) async {
+    final kept = _guide[streamId];
+    if (kept != null &&
+        DateTime.now().difference(kept.at) < const Duration(minutes: 30)) {
+      return kept.list;
+    }
+    Future<List<EpgProgramme>> ask(Map<String, String> query) async {
+      await _epgGate.acquire();
+      try {
+        final response = await _dio.get(
+          '$_baseUrl/player_api.php',
+          queryParameters: {
+            'username': _username,
+            'password': _password,
+            'stream_id': streamId,
+            ...query,
+          },
+          options: Options(receiveTimeout: const Duration(seconds: 15)),
+        );
+        final data = response.data;
+        return data is Map ? parseEpgListings(data['epg_listings']) : const [];
+      } catch (_) {
+        return const [];
+      } finally {
+        _epgGate.release();
+      }
+    }
+
+    var list = await ask({'action': 'get_simple_data_table'});
+    if (list.isEmpty) {
+      list = await ask({'action': 'get_short_epg', 'limit': '40'});
+    }
+    _guide[streamId] = (at: DateTime.now(), list: list);
+    return list;
+  }
+
   String getLiveStreamUrl(String streamId) {
     return '$_baseUrl/live/$_username/$_password/$streamId.ts';
   }
