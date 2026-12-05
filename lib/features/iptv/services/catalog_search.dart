@@ -119,6 +119,19 @@ Future<CatalogIndex<model.Series>> indexSeriesInBackground(
       (send) => _runSeries(url, send, cacheFile, maxAge),
     );
 
+/// Every live channel of every group, same way (see
+/// [indexMoviesInBackground]): what the search over the whole app reads.
+Future<CatalogIndex<model.Channel>> indexChannelsInBackground(
+  String url, {
+  void Function(int read)? onProgress,
+  String? cacheFile,
+  Duration maxAge = const Duration(hours: 24),
+}) =>
+    _withProgress(
+      onProgress,
+      (send) => _runChannels(url, send, cacheFile, maxAge),
+    );
+
 // Kept apart so the closure sent to the isolate captures [url] and [send]
 // only, never the caller's objects (a Dio client or a callback cannot cross
 // isolates: « object is unsendable »).
@@ -156,6 +169,50 @@ Future<CatalogIndex<model.Series>> _runSeries(
         nameOf: (item) => item.name,
         progress: send,
       ),
+    );
+
+Future<CatalogIndex<model.Channel>> _runChannels(
+  String url,
+  SendPort send,
+  String? cacheFile,
+  Duration maxAge,
+) =>
+    Isolate.run(
+      () => loadOrBuildIndex<model.Channel>(
+        cacheFile: cacheFile,
+        maxAge: maxAge,
+        build: () => buildChannelIndex(url, progress: send),
+        toRow: channelToRow,
+        fromRow: channelFromRow,
+        nameOf: (item) => item.name,
+        progress: send,
+      ),
+    );
+
+List<String> channelToRow(model.Channel c) => [
+      c.streamId,
+      c.num,
+      c.name,
+      c.streamIcon,
+      c.epgChannelId,
+      c.categoryId,
+      c.archiveDays.toString(),
+    ];
+
+model.Channel channelFromRow(
+  List<dynamic> row,
+  String Function(String) shared,
+) =>
+    model.Channel(
+      streamId: row[0] as String,
+      num: row[1] as String,
+      name: row[2] as String,
+      streamType: 'live',
+      streamIcon: row[3] as String,
+      epgChannelId: row[4] as String,
+      categoryId: shared(row[5] as String),
+      categoryName: '',
+      archiveDays: int.tryParse(row[6] as String) ?? 0,
     );
 
 List<String> movieToRow(model.VodItem m) => [
@@ -372,6 +429,36 @@ Future<CatalogIndex<model.VodItem>> buildMovieIndex(
     );
   }, (item) => item.name, progress);
 }
+
+/// Same for `get_live_streams` without a group: every channel, minus the
+/// `#### … ####` rows some providers use as headings.
+Future<CatalogIndex<model.Channel>> buildChannelIndex(
+  String url, {
+  SendPort? progress,
+}) {
+  final strings = _Interner();
+  return _download(url, (map) {
+    if (!map.containsKey('stream_id')) return null;
+    final channel = model.Channel.fromJson(map);
+    if (isSeparatorChannel(channel.name)) return null;
+    return model.Channel(
+      streamId: channel.streamId,
+      num: channel.num,
+      name: channel.name,
+      streamType: 'live',
+      streamIcon: channel.streamIcon,
+      epgChannelId: channel.epgChannelId,
+      categoryId: strings.of(channel.categoryId),
+      categoryName: '',
+      archiveDays: channel.archiveDays,
+    );
+  }, (item) => item.name, progress);
+}
+
+/// A heading row among the channels (`#### FRANCE ####`), not a channel.
+bool isSeparatorChannel(String name) => _separator.hasMatch(name);
+
+final RegExp _separator = RegExp(r'^\s*(#{2,}|={3,}|-{3,}|\*{3,})');
 
 /// Same for `get_series`. The plot is left out (most of the 75 MB): the
 /// series page reads it from `get_series_info`.

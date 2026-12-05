@@ -8,11 +8,6 @@ import 'package:xtremobile/core/theme/glass.dart';
 import 'package:xtremobile/core/widgets/xtremflow_mark.dart';
 import 'package:xtremobile/core/utils/form_factor.dart';
 
-/// Bumped when the TV menu's "Rechercher" destination is chosen: the visible
-/// tab listens and opens its own search field. Search is a destination on
-/// TV, not a permanent text field.
-final tabSearchRequestProvider = StateProvider<int>((ref) => 0);
-
 class _Destination {
   const _Destination(this.label, this.icon, this.selectedIcon);
   final String label;
@@ -47,7 +42,12 @@ class MobileScaffold extends ConsumerWidget {
     required this.child,
     required this.currentIndex,
     required this.onIndexChanged,
+    this.onSearch,
   });
+
+  /// Opens the search over the whole app (channels, films, series): the
+  /// magnifier of the TV menu and of the tablet rail.
+  final VoidCallback? onSearch;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -63,10 +63,7 @@ class MobileScaffold extends ConsumerWidget {
                 _TvTopMenu(
                   currentIndex: currentIndex,
                   onIndexChanged: onIndexChanged,
-                  onSearch: () {
-                    if (currentIndex >= 3) onIndexChanged(0);
-                    ref.read(tabSearchRequestProvider.notifier).state++;
-                  },
+                  onSearch: onSearch ?? () {},
                 ),
                 Expanded(child: child),
               ],
@@ -82,9 +79,20 @@ class MobileScaffold extends ConsumerWidget {
                 selectedIndex: _navOrder.indexOf(currentIndex),
                 onDestinationSelected: (i) => onIndexChanged(_navOrder[i]),
                 groupAlignment: -1,
-                leading: const Padding(
-                  padding: EdgeInsets.only(top: 12, bottom: 16),
-                  child: XtremFlowMark(height: 30),
+                leading: Padding(
+                  padding: const EdgeInsets.only(top: 12, bottom: 8),
+                  child: Column(
+                    children: [
+                      const XtremFlowMark(height: 30),
+                      const SizedBox(height: 12),
+                      if (onSearch != null)
+                        IconButton(
+                          tooltip: 'Rechercher partout',
+                          onPressed: onSearch,
+                          icon: const Icon(Icons.search),
+                        ),
+                    ],
+                  ),
                 ),
                 destinations: [
                   for (final d in _navOrder.map((i) => _destinations[i]))

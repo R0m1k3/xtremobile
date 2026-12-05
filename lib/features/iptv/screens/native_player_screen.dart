@@ -123,6 +123,17 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
   bool _isReconnecting = false; // silent reconnect spinner (no black overlay)
   String? _errorMessage;
   late int _currentIndex;
+
+  /// Channel whose stream was last loaded, and the one before it: what
+  /// « Dernière chaîne » goes back to (the remote's ⏪ key).
+  late int _settledIndex;
+  int? _lastChannelIndex;
+
+  /// « Veille »: minutes chosen (0 = off) and when the player stops.
+  int _sleepMinutes = 0;
+  DateTime? _sleepAt;
+  Timer? _sleepTimer;
+  Timer? _sleepWarnTimer;
   XtreamServiceMobile? _xtreamService;
 
   /// NorthLive: server of the current channel in use (0 = main), moved on
@@ -317,6 +328,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     // Only start clock if setting is enabled (will check in build too, but timer can run)
     _startClock();
     _currentIndex = widget.initialIndex;
+    _settledIndex = widget.initialIndex;
     // After the first frame: a provider must not change while building.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _noteInLibrary();
@@ -824,6 +836,8 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     _zapTimer?.cancel();
     _toastTimer?.cancel();
     _bufferingTimer?.cancel();
+    _sleepTimer?.cancel();
+    _sleepWarnTimer?.cancel();
 
     // Detach from the player streams BEFORE disposing it, so no late event can
     // land on a deactivated element.
@@ -1437,7 +1451,10 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     _loadEpg(_currentStreamId);
     _resetControlsTimer();
     _zapTimer = Timer(const Duration(milliseconds: 400), () {
-      if (mounted && !_isReleased) _loadStream();
+      if (!mounted || _isReleased) return;
+      _markSettled();
+      _noteInLibrary();
+      _loadStream();
     });
   }
 
@@ -1453,9 +1470,71 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
       // on the button just pressed). Touch: the controls.
       if (_osd == _Osd.hidden) _osd = _Osd.info;
     });
+    _markSettled();
     _noteInLibrary();
     _resetControlsTimer();
     _loadStream();
+  }
+
+  /// The current channel is the one playing now: the one before becomes
+  /// « Dernière chaîne ».
+  void _markSettled() {
+    if (_currentIndex == _settledIndex) return;
+    _lastChannelIndex = _settledIndex;
+    _settledIndex = _currentIndex;
+  }
+
+  bool get _canRecallChannel {
+    final last = _lastChannelIndex;
+    return _isLive &&
+        _hasChannels &&
+        last != null &&
+        last < widget.channels!.length &&
+        last != _currentIndex;
+  }
+
+  /// Back to the channel watched just before (and again: the two swap).
+  void _recallLastChannel() {
+    if (!_canRecallChannel) return;
+    _switchChannel(_lastChannelIndex!);
+  }
+
+  /// Off → 30 → 60 → 90 min → off. A minute before the end a notice shows;
+  /// at the end the player stops and closes, the TV can go to sleep.
+  void _cycleSleep() {
+    const steps = [0, 30, 60, 90];
+    final next = steps[(steps.indexOf(_sleepMinutes) + 1) % steps.length];
+    _sleepTimer?.cancel();
+    _sleepWarnTimer?.cancel();
+    setState(() {
+      _sleepMinutes = next;
+      _sleepAt = next == 0 ? null : DateTime.now().add(Duration(minutes: next));
+    });
+    if (next == 0) {
+      _showToast('Veille désactivée');
+    } else {
+      final length = Duration(minutes: next);
+      _sleepWarnTimer = Timer(length - const Duration(minutes: 1), () {
+        if (mounted) _showToast('Mise en veille dans 1 minute');
+      });
+      _sleepTimer = Timer(length, _sleepNow);
+      _showToast('Arrêt dans $next min');
+    }
+    _resetControlsTimer();
+  }
+
+  void _sleepNow() {
+    if (!mounted) return;
+    _player.pause();
+    Navigator.of(context).maybePop();
+  }
+
+  /// `Veille`, `Veille · 42 min`.
+  String get _sleepLabel {
+    final at = _sleepAt;
+    if (at == null) return 'Veille';
+    final left = at.difference(DateTime.now()).inSeconds;
+    return 'Veille · ${(left / 60).ceil().clamp(1, 90)} min';
   }
 
   /// Open/close the channel list sidebar
@@ -1790,6 +1869,11 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
           _zapBy(up ? -1 : 1);
           return true;
         }
+        // A dead channel: ⏪ goes back to the one that worked.
+        if (key == LogicalKeyboardKey.mediaRewind && _canRecallChannel) {
+          _recallLastChannel();
+          return true;
+        }
         return false;
       }
 
@@ -1831,6 +1915,18 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
         }
         _resetControlsTimer();
         return false; // the focused button or the bar
+      }
+
+      // ⏪ in live (nothing to rewind): the channel watched just before.
+      if (_isLive &&
+          (key == LogicalKeyboardKey.mediaRewind ||
+              key == LogicalKeyboardKey.backspace)) {
+        if (_canRecallChannel) {
+          _recallLastChannel();
+        } else {
+          _showToast('Pas encore de chaîne précédente');
+        }
+        return true;
       }
 
       // Infos techniques
@@ -2110,6 +2206,13 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
       onPressed: () => _cycleAspectRatio(announce: false),
       onFocus: _resetControlsTimer,
     );
+    final sleepButton = OsdButton(
+      key: const ValueKey('osd-sleep'),
+      icon: Icons.bedtime_outlined,
+      label: _sleepLabel,
+      onPressed: _cycleSleep,
+      onFocus: _resetControlsTimer,
+    );
     final playPause = OsdButton(
       key: const ValueKey('osd-play'),
       icon: _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
@@ -2151,6 +2254,16 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
                   onFocus: _resetControlsTimer,
                   iconSize: 22,
                 ),
+              if (_canRecallChannel)
+                OsdButton(
+                  key: const ValueKey('osd-last-channel'),
+                  icon: Icons.history_rounded,
+                  label: 'Dernière chaîne · '
+                      '${widget.channels![_lastChannelIndex!].name}',
+                  onPressed: _recallLastChannel,
+                  onFocus: _resetControlsTimer,
+                  iconSize: 22,
+                ),
               const OsdSeparator(),
               if (_hasChannels)
                 OsdButton(
@@ -2165,6 +2278,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
               audioButton,
               if (subtitleButton != null) subtitleButton,
               formatButton,
+              sleepButton,
               statsButton,
             ]),
             Expanded(
@@ -2247,6 +2361,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
                           audioButton,
                           if (subtitleButton != null) subtitleButton,
                           formatButton,
+                          sleepButton,
                           statsButton,
                         ]),
                         const Spacer(),
@@ -2470,6 +2585,21 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
               value: _subtitleValue,
               onPressed: () => run(_cycleSubtitleTrack),
             ),
+          if (_canRecallChannel)
+            AppDialogTile(
+              icon: Icons.history_rounded,
+              label: 'Dernière chaîne',
+              value: widget.channels![_lastChannelIndex!].name,
+              onPressed: () => run(_recallLastChannel),
+            ),
+          AppDialogTile(
+            icon: Icons.bedtime_outlined,
+            label: 'Veille',
+            value: _sleepMinutes == 0
+                ? 'Désactivée'
+                : _sleepLabel.replaceFirst('Veille · ', 'Dans '),
+            onPressed: () => run(_cycleSleep),
+          ),
           AppDialogTile(
             icon: Icons.ssid_chart_rounded,
             label: 'Infos techniques',

@@ -5,13 +5,14 @@ import 'package:xtremobile/core/models/iptv_models.dart' as model;
 import 'package:xtremobile/core/models/playlist_config.dart';
 import 'package:xtremobile/core/models/vod_info.dart';
 import 'package:xtremobile/core/theme/app_colors.dart';
-import 'package:xtremobile/core/theme/app_decorations.dart';
 import 'package:xtremobile/core/theme/app_theme.dart';
 import 'package:xtremobile/core/utils/form_factor.dart';
 import 'package:xtremobile/core/widgets/app_dialog.dart';
+import 'package:xtremobile/features/iptv/screens/mobile_global_search_screen.dart';
 import 'package:xtremobile/features/iptv/screens/mobile_movie_detail_screen.dart';
 import 'package:xtremobile/features/iptv/screens/mobile_series_detail_screen.dart';
 import 'package:xtremobile/features/iptv/screens/native_player_screen.dart';
+import 'package:xtremobile/features/iptv/widgets/channel_card.dart';
 import 'package:xtremobile/features/iptv/widgets/live_widgets.dart';
 import 'package:xtremobile/mobile/providers/library_providers.dart';
 import 'package:xtremobile/mobile/providers/mobile_settings_providers.dart';
@@ -19,7 +20,6 @@ import 'package:xtremobile/mobile/providers/mobile_xtream_providers.dart';
 import 'package:xtremobile/mobile/widgets/adaptive_grid.dart';
 import 'package:xtremobile/mobile/widgets/mobile_poster_card.dart';
 import 'package:xtremobile/mobile/widgets/mobile_scaffold.dart';
-import 'package:xtremobile/mobile/widgets/tv_focusable.dart';
 
 /// « Reprendre »: what was started (films, episodes), the last channels
 /// watched and « Ma liste », on one screen. Everything comes from the
@@ -206,10 +206,30 @@ class _MobileResumeTabState extends ConsumerState<MobileResumeTab> {
 
     final empty = inProgress.isEmpty && channels.isEmpty && myList.isEmpty;
 
+    // Touch screens: the way into the search over the whole app (on TV it
+    // is the magnifier of the menu).
+    final search = tv
+        ? null
+        : _SearchEntry(onTap: () => openGlobalSearch(context, _playlist));
+
     final Widget body = empty
-        ? const _Empty()
+        ? Column(
+            children: [
+              if (search != null)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(side, 16, side, 0),
+                  child: search,
+                ),
+              const Expanded(child: _Empty()),
+            ],
+          )
         : CustomScrollView(
             slivers: [
+              if (search != null)
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(side, 16, side, 0),
+                  sliver: SliverToBoxAdapter(child: search),
+                ),
               if (inProgress.isNotEmpty) ...[
                 heading('En cours', inProgress.length),
                 SliverPadding(
@@ -254,8 +274,9 @@ class _MobileResumeTabState extends ConsumerState<MobileResumeTab> {
                   sliver: SliverGrid(
                     gridDelegate: AdaptiveGrid.categoryTiles(context),
                     delegate: SliverChildBuilderDelegate(
-                      (context, index) => _ChannelCard(
-                        item: channels[index],
+                      (context, index) => ChannelCard(
+                        name: channels[index].name,
+                        image: channels[index].image,
                         autofocus: tv && inProgress.isEmpty && index == 0,
                         onPressed: () => _openChannel(channels[index]),
                       ),
@@ -353,59 +374,34 @@ List<model.Episode> episodesInOrder(model.SeriesInfo info) {
   ];
 }
 
-class _ChannelCard extends StatelessWidget {
-  const _ChannelCard({
-    required this.item,
-    required this.onPressed,
-    this.autofocus = false,
-  });
+/// Looks like a search field, opens the search screen.
+class _SearchEntry extends StatelessWidget {
+  const _SearchEntry({required this.onTap});
 
-  final LibraryItem item;
-  final VoidCallback onPressed;
-  final bool autofocus;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return TVFocusable(
-      paintsOwnFocus: true,
-      autofocus: autofocus,
+    return Material(
+      color: AppColors.surface,
       borderRadius: BorderRadius.circular(12),
-      onPressed: onPressed,
-      child: Builder(
-        builder: (context) {
-          final lit = TVFocusable.isFocused(context);
-          return AnimatedContainer(
-            duration: AppTheme.durationFocus,
-            curve: AppTheme.curveFocus,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            decoration: AppDecorations.tvCard(lit: lit, radius: 12),
-            child: Row(
-              children: [
-                ChannelLogo(
-                  url: item.image,
-                  name: item.name,
-                  width: 56,
-                  height: 40,
-                  inset: true,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    item.name,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTheme.body(
-                      fontSize: 15,
-                      height: 1.2,
-                      fontWeight: FontWeight.w500,
-                      color: lit ? AppColors.onFocus : AppColors.textPrimary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: SizedBox(
+          height: 48,
+          child: Row(
+            children: [
+              const SizedBox(width: 12),
+              const Icon(Icons.search, size: 22, color: AppColors.textMuted),
+              const SizedBox(width: 10),
+              Text(
+                'Chaîne, film ou série',
+                style: AppTheme.body(fontSize: 16, color: AppColors.textMuted),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
