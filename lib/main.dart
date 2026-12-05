@@ -10,6 +10,7 @@ import 'core/models/playlist_config.dart';
 import 'core/database/hive_service.dart';
 import 'core/utils/startup_profiler.dart';
 import 'core/utils/device_info.dart';
+import 'core/utils/perf_log.dart';
 
 /// Android-optimized entry point for XtremFlow IPTV
 /// No authentication - direct access to playlist selection
@@ -23,37 +24,28 @@ void main() async {
   MediaKit.ensureInitialized();
   StartupProfiler.mark('media_kit_init');
 
-  // Initialize Hive (Centralized)
-  await HiveService.init();
-  StartupProfiler.mark('hive_init');
+  // Storage, device model and form factor do not depend on each other:
+  // started together, the first picture waits for the slowest one only.
+  await Future.wait([
+    HiveService.init().then((_) => StartupProfiler.mark('hive_init')),
+    DeviceInfo().init().then<void>(
+      (_) => StartupProfiler.mark('device_info_init'),
+      onError: (Object e) {
+        debugPrint('XtremFlow: DeviceInfo init failed: $e');
+      },
+    ),
+    FormFactors.init().then((_) => StartupProfiler.mark('form_factor_init')),
+  ]);
 
-  // Initialize DeviceInfo for player buffering optimizations
-  try {
-    await DeviceInfo().init();
-    StartupProfiler.mark('device_info_init');
-  } catch (e) {
-    debugPrint('XtremFlow: DeviceInfo init failed: $e');
-  }
-
-  // TV / tablet / phone: decides navigation and density.
-  await FormFactors.init();
-  StartupProfiler.mark('form_factor_init');
-
-  // [P0-2 FIX] Implement TTL-based cache instead of destructive clearing
-  // Cache is now persistent with TTL:
-  // - Channel/category lists: 6 hours
-  // - EPG data: 1 hour
-  // - Search results: 30 minutes
-  // Manual cache refresh is available in settings if needed
-  try {
-    await HiveService.invalidateExpiredCache();
-    debugPrint('XtremFlow: Expired cache entries invalidated (TTL-based)');
-  } catch (e) {
-    debugPrint('XtremFlow: Cache maintenance skipped: $e');
-  }
-  StartupProfiler.mark('cache_check');
-
-  await StartupProfiler.reportAll();
+  final initTime = StartupProfiler.elapsed('app_init');
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    PerfLog.record(
+      'Démarrage',
+      StartupProfiler.elapsed('app_init'),
+      'dont ${initTime.inMilliseconds} ms avant la première image',
+    );
+    StartupProfiler.reportAll();
+  });
 
   runApp(const ProviderScope(child: XtremFlowApp()));
 }

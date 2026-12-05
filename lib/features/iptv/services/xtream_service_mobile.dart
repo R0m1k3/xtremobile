@@ -12,7 +12,9 @@ import '../models/xtream_models.dart' as model;
 import 'package:xtremobile/core/api/dns_resolver.dart';
 import 'package:xtremobile/core/models/playlist_config.dart';
 import 'xmltv_service.dart';
+import 'catalog_cache.dart';
 import 'catalog_search.dart';
+import 'package:xtremobile/core/utils/perf_log.dart';
 
 /// Counting semaphore used to cap concurrent EPG requests.
 class _Semaphore {
@@ -104,8 +106,211 @@ class XtreamServiceMobile {
   /// The fetchers swallow errors and return `[]`, so a refresh attempted while
   /// the network is down (typically right after a TV wakes from standby) would
   /// otherwise replace a good list with an empty screen.
-  final Map<String, List<model.Channel>> _lastLiveChannels = {};
-  List<model.Category>? _lastLiveCategories;
+  // ── Catalogue lists: memory, then the disk copy, then the provider ────
+
+  /// A disk copy younger than this is shown without asking the provider; an
+  /// older one is still shown at once, and refreshed in the background.
+  static const Duration _catalogFreshFor = Duration(hours: 6);
+
+  /// Groups whose content stays in memory, per kind (live, films, series).
+  static const int _memoryGroups = 8;
+
+  CatalogCache? _catalog;
+  final Map<String, List<Object>> _memory = {};
+  final Map<String, Future<List<Object>>> _catalogLoading = {};
+  final Set<String> _catalogRefreshing = {};
+  final Map<String, List<Object>> _stale = {};
+
+  /// Disk copies written before these instants are ignored (key prefix →
+  /// instant of the last « Actualiser »), until their files are deleted.
+  final Map<String, DateTime> _ignoreDiskBefore = {};
+  int _catalogEpoch = 0;
+
+  static String _catalogKey(String action, String categoryId) =>
+      categoryId.isEmpty ? action : '$action.$categoryId';
+
+  void _remember(String key, List<Object> items) {
+    _memory.remove(key);
+    _memory[key] = items;
+    if (!key.contains('.')) return;
+    final prefix = '${key.split('.').first}.';
+    final sameKind = _memory.keys.where((k) => k.startsWith(prefix)).toList();
+    for (var i = 0; i < sameKind.length - _memoryGroups; i++) {
+      _memory.remove(sameKind[i]);
+    }
+  }
+
+  static List<T> _parseAll<T extends Object>(
+    List<dynamic> raw,
+    T? Function(dynamic json) parse,
+  ) {
+    final items = <T>[];
+    for (final entry in raw) {
+      try {
+        final item = parse(entry);
+        if (item != null) items.add(item);
+      } catch (_) {
+        // One malformed entry must not empty the whole group.
+      }
+    }
+    return items;
+  }
+
+  Future<List<dynamic>> _fetchList(
+    String action,
+    String categoryId,
+    Duration timeout,
+  ) async {
+    try {
+      final response = await _dio.get(
+        '$_baseUrl/player_api.php',
+        queryParameters: {
+          'username': _username,
+          'password': _password,
+          'action': action,
+          if (categoryId.isNotEmpty) 'category_id': categoryId,
+        },
+        options: Options(receiveTimeout: timeout, sendTimeout: timeout),
+      );
+      final data = response.data;
+      if (response.statusCode == 200 && data is List) return data;
+      if (kDebugMode) {
+        print('⚠️ $action: status ${response.statusCode}, ${data.runtimeType}');
+      }
+    } catch (e) {
+      if (kDebugMode) print('❌ $action failed: $e');
+    }
+    return const [];
+  }
+
+  Future<CachedList?> _readDisk(String key) async {
+    final cached = await _catalog?.read(key);
+    if (cached == null) return null;
+    for (final entry in _ignoreDiskBefore.entries) {
+      if (key.startsWith(entry.key) && cached.savedAt.isBefore(entry.value)) {
+        return null;
+      }
+    }
+    return cached;
+  }
+
+  /// One list of the catalogue. The disk copy makes the groups and their
+  /// content appear at once when the app opens; the provider is only asked
+  /// when there is no copy, or in the background when the copy is old.
+  Future<List<T>> _catalogList<T extends Object>(
+    String action,
+    T? Function(dynamic json) parse, {
+    String categoryId = '',
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    final key = _catalogKey(action, categoryId);
+    final inMemory = _memory[key];
+    if (inMemory != null) {
+      _remember(key, inMemory);
+      return inMemory as List<T>;
+    }
+    final loading = _catalogLoading[key];
+    if (loading != null) return (await loading) as List<T>;
+
+    final future = _loadCatalogList<T>(action, categoryId, parse, timeout);
+    _catalogLoading[key] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_catalogLoading[key], future)) _catalogLoading.remove(key);
+    }
+  }
+
+  Future<List<T>> _loadCatalogList<T extends Object>(
+    String action,
+    String categoryId,
+    T? Function(dynamic json) parse,
+    Duration timeout,
+  ) async {
+    final key = _catalogKey(action, categoryId);
+    final epoch = _catalogEpoch;
+    final watch = Stopwatch()..start();
+
+    final cached = await _readDisk(key);
+    if (cached != null) {
+      final items = _parseAll<T>(cached.items, parse);
+      if (items.isNotEmpty) {
+        if (epoch == _catalogEpoch) _remember(key, items);
+        PerfLog.record(_perfLabel(action), watch.elapsed, 'copie enregistrée');
+        if (cached.age > _catalogFreshFor) {
+          unawaited(_refreshCatalogList<T>(action, categoryId, parse, timeout));
+        }
+        return items;
+      }
+    }
+
+    final raw = await _fetchList(action, categoryId, timeout);
+    final items = _parseAll<T>(raw, parse);
+    if (items.isNotEmpty) {
+      if (epoch == _catalogEpoch) {
+        _remember(key, items);
+        _stale.remove(key);
+        unawaited(_catalog?.write(key, raw));
+      }
+      PerfLog.record(_perfLabel(action), watch.elapsed, 'fournisseur');
+      return items;
+    }
+
+    // The provider did not answer: the list from before « Actualiser ».
+    final before = _stale[key];
+    if (before != null) return before as List<T>;
+    final old = await _catalog?.read(key);
+    return old == null ? items : _parseAll<T>(old.items, parse);
+  }
+
+  /// Replaces an old copy without making anyone wait: the next opening of
+  /// the group shows the new list.
+  Future<void> _refreshCatalogList<T extends Object>(
+    String action,
+    String categoryId,
+    T? Function(dynamic json) parse,
+    Duration timeout,
+  ) async {
+    final key = _catalogKey(action, categoryId);
+    if (!_catalogRefreshing.add(key)) return;
+    final epoch = _catalogEpoch;
+    try {
+      final raw = await _fetchList(action, categoryId, timeout);
+      final items = _parseAll<T>(raw, parse);
+      if (items.isEmpty || epoch != _catalogEpoch) return;
+      _remember(key, items);
+      await _catalog?.write(key, raw);
+    } finally {
+      _catalogRefreshing.remove(key);
+    }
+  }
+
+  static String _perfLabel(String action) => switch (action) {
+        'get_live_categories' => 'Groupes Direct',
+        'get_live_streams' => 'Chaînes d\'un groupe',
+        'get_vod_categories' => 'Groupes Films',
+        'get_vod_streams' => 'Films d\'un groupe',
+        'get_series_categories' => 'Groupes Séries',
+        'get_series' => 'Séries d\'un groupe',
+        _ => action,
+      };
+
+  /// Forgets the lists whose key starts with [prefix] (`get_live`,
+  /// `get_vod`, `get_series`; everything when empty): « Actualiser » must
+  /// reach the provider, not the copy.
+  ///
+  /// The copies are kept aside, not deleted: when the provider does not
+  /// answer, the previous list is better than an empty screen.
+  void clearCatalog([String prefix = '']) {
+    _catalogEpoch++;
+    _memory.removeWhere((key, items) {
+      if (!key.startsWith(prefix)) return false;
+      _stale[key] = items;
+      return true;
+    });
+    _catalogLoading.removeWhere((key, _) => key.startsWith(prefix));
+    _ignoreDiskBefore[prefix] = DateTime.now();
+  }
 
   late final XmltvService _xmltv = XmltvService(cacheDir);
 
@@ -159,6 +364,13 @@ class XtreamServiceMobile {
 
     // Warm the DNS entry for the panel host now, so the first zap does not pay
     // for resolution. Fire-and-forget: playback must never wait on this.
+    _catalog = CatalogCache(cacheDir, '$_baseUrl|$_username');
+    _memory.clear();
+    _stale.clear();
+    _catalogLoading.clear();
+    _ignoreDiskBefore.clear();
+    unawaited(CatalogCache.prune(cacheDir));
+
     unawaited(prewarmHost());
 
     if (kDebugMode) {
@@ -212,81 +424,19 @@ class XtreamServiceMobile {
   ///
   /// Falls back to the last good list for this category when the fetch fails.
   Future<List<model.Channel>> getLiveChannels(String categoryId) async {
-    final channels = await _fetchLiveChannels(categoryId);
-    if (channels.isNotEmpty) {
-      _lastLiveChannels[categoryId] = channels;
-      return channels;
+    final channels = await _catalogList<model.Channel>(
+      'get_live_streams',
+      (json) {
+        final channel = model.Channel.fromJson(json);
+        return isSeparatorChannel(channel.name) ? null : channel;
+      },
+      categoryId: categoryId,
+      timeout: const Duration(seconds: 15),
+    );
+    for (final channel in channels) {
+      _channelIndex[channel.streamId] = channel;
     }
-    return _lastLiveChannels[categoryId] ?? channels;
-  }
-
-  Future<List<model.Channel>> _fetchLiveChannels(String categoryId) async {
-    try {
-      final queryParams = {
-        'username': _username,
-        'password': _password,
-        'action': 'get_live_streams',
-      };
-
-      // Only add category_id if specified
-      if (categoryId.isNotEmpty) {
-        queryParams['category_id'] = categoryId;
-      }
-
-      if (kDebugMode) {
-        print('🔍 Loading live channels with params: $queryParams');
-      }
-
-      final response = await _dio.get(
-        '$_baseUrl/player_api.php',
-        queryParameters: queryParams,
-        options: Options(
-          receiveTimeout: const Duration(seconds: 15),
-          sendTimeout: const Duration(seconds: 15),
-        ),
-      );
-
-      if (response.statusCode == 200) {
-        if (response.data is List) {
-          final channels = (response.data as List)
-              .map((e) => model.Channel.fromJson(e))
-              .where((c) => !isSeparatorChannel(c.name))
-              .toList();
-
-          // Keep the EPG-matching keys reachable from a bare streamId.
-          for (final channel in channels) {
-            _channelIndex[channel.streamId] = channel;
-          }
-
-          if (kDebugMode) {
-            final categories = channels.map((c) => c.categoryName).toSet();
-            print(
-              '✅ Loaded ${channels.length} channels with ${categories.length} categories: $categories',
-            );
-          }
-
-          return channels;
-        } else if (response.data is Map) {
-          if (kDebugMode)
-            print('⚠️ API returned a Map instead of List: ${response.data}');
-          return [];
-        } else {
-          if (kDebugMode)
-            print(
-                '⚠️ API returned unexpected type: ${response.data.runtimeType}');
-          return [];
-        }
-      }
-
-      if (kDebugMode) {
-        print(
-            '⚠️ Unexpected response status: ${response.statusCode}, body: ${response.data}');
-      }
-      return [];
-    } catch (e) {
-      if (kDebugMode) print('❌ Error loading live channels: $e');
-      return [];
-    }
+    return channels;
   }
 
   /// Get SHORT EPG for a SINGLE channel (legacy, avoid - use getBatchEPG instead)
@@ -381,7 +531,8 @@ class XtreamServiceMobile {
     final result = <String, model.ShortEPG>{};
 
     // Load EPG for each stream_id individually (API doesn't support true batch)
-    for (final streamId in streamIds) {
+    // Three at a time (the gate), not one after the other.
+    Future<void> loadOne(String streamId) async {
       await _epgGate.acquire();
       try {
         final response = await _dio
@@ -436,6 +587,8 @@ class XtreamServiceMobile {
         _epgGate.release();
       }
     }
+
+    await Future.wait(streamIds.map(loadOne));
 
     // ── Fallback: whatever the provider could not answer for ──────────────
     final missing = streamIds
@@ -514,154 +667,29 @@ class XtreamServiceMobile {
   /// Get live TV categories
   ///
   /// Falls back to the last good list when the fetch fails.
-  Future<List<model.Category>> getLiveCategories() async {
-    final categories = await _fetchLiveCategories();
-    if (categories.isNotEmpty) {
-      _lastLiveCategories = categories;
-      return categories;
-    }
-    return _lastLiveCategories ?? categories;
-  }
-
-  Future<List<model.Category>> _fetchLiveCategories() async {
-    try {
-      if (kDebugMode) print('🔍 Loading live TV categories with 8s timeout...');
-
-      final response = await _dio
-          .get(
-            '$_baseUrl/player_api.php',
-            queryParameters: {
-              'username': _username,
-              'password': _password,
-              'action': 'get_live_categories',
-            },
-            options: Options(
-              receiveTimeout: const Duration(seconds: 8),
-              sendTimeout: const Duration(seconds: 8),
-            ),
-          )
-          .timeout(const Duration(seconds: 8));
-
-      if (response.statusCode == 200) {
-        if (response.data is List) {
-          final categories = (response.data as List)
-              .map((e) => model.Category.fromJson(e))
-              .toList();
-
-          if (kDebugMode) {
-            print(
-                '✅ Loaded ${categories.length} live categories: ${categories.map((c) => c.categoryName).toList()}');
-          }
-
-          return categories;
-        } else if (response.data is Map) {
-          if (kDebugMode)
-            print(
-                '⚠️ get_live_categories returned a Map (not a list): ${response.data}');
-          return [];
-        } else {
-          if (kDebugMode)
-            print(
-                '⚠️ get_live_categories returned unexpected type: ${response.data.runtimeType}');
-          return [];
-        }
-      }
-
-      if (kDebugMode) {
-        print(
-            '⚠️ Failed to load categories (status: ${response.statusCode}, body: ${response.data})');
-      }
-      return [];
-    } on TimeoutException {
-      if (kDebugMode) {
-        print(
-          '⏱️ Timeout loading live categories - will fallback to loading all channels',
-        );
-      }
-      return [];
-    } catch (e) {
-      if (kDebugMode) print('❌ Error loading live categories: $e');
-      return [];
-    }
-  }
-
-  /// Get VOD categories
-  Future<List<model.Category>> getVodCategories() async {
-    try {
-      final response = await _dio.get(
-        '$_baseUrl/player_api.php',
-        queryParameters: {
-          'username': _username,
-          'password': _password,
-          'action': 'get_vod_categories',
-        },
-        options: Options(receiveTimeout: const Duration(seconds: 15)),
+  Future<List<model.Category>> getLiveCategories() => _catalogList(
+        'get_live_categories',
+        (json) => model.Category.fromJson(json),
+        timeout: const Duration(seconds: 15),
       );
 
-      if (response.statusCode == 200 && response.data is List) {
-        return (response.data as List)
-            .map((e) => model.Category.fromJson(e))
-            .toList();
-      }
-      return [];
-    } catch (e) {
-      if (kDebugMode) print('❌ Error loading VOD categories: $e');
-      return [];
-    }
-  }
+  /// Get VOD categories
+  Future<List<model.Category>> getVodCategories() => _catalogList(
+        'get_vod_categories',
+        (json) => model.Category.fromJson(json),
+        timeout: const Duration(seconds: 15),
+      );
 
   /// Get movies by category
   /// If categoryId is empty, fetches ALL movies from all categories
-  Future<List<model.VodItem>> getMoviesByCategory(String categoryId) async {
-    try {
-      final queryParams = {
-        'username': _username,
-        'password': _password,
-        'action': 'get_vod_streams',
-      };
-
-      // Only add category_id if specified
-      if (categoryId.isNotEmpty) {
-        queryParams['category_id'] = categoryId;
-      }
-
-      final response = await _dio.get(
-        '$_baseUrl/player_api.php',
-        queryParameters: queryParams,
+  Future<List<model.VodItem>> getMoviesByCategory(String categoryId) =>
+      _catalogList(
+        'get_vod_streams',
+        (json) => model.VodItem.fromJson(json),
+        categoryId: categoryId,
       );
-      if (response.statusCode == 200 && response.data is List) {
-        return (response.data as List)
-            .map((e) => model.VodItem.fromJson(e))
-            .toList();
-      }
-      return [];
-    } catch (e) {
-      return [];
-    }
-  }
 
   /// Get all movies
-  Future<List<model.VodItem>> getMovies() async {
-    try {
-      final response = await _dio.get(
-        '$_baseUrl/player_api.php',
-        queryParameters: {
-          'username': _username,
-          'password': _password,
-          'action': 'get_vod_streams',
-        },
-      );
-      if (response.statusCode == 200 && response.data is List) {
-        return (response.data as List)
-            .map((e) => model.VodItem.fromJson(e))
-            .toList();
-      }
-      return [];
-    } catch (e) {
-      return [];
-    }
-  }
-
   // ─── Search ──────────────────────────────────────────────────────────────
 
   /// How long a search index stays in memory before it is fetched again.
@@ -693,12 +721,19 @@ class XtreamServiceMobile {
       return Future.value(cached);
     }
     final url = _apiUrl('get_vod_streams');
+    final watch = Stopwatch()..start();
     if (_movieIndexLoading == null) movieIndexProgress.value = 0;
     return _movieIndexLoading ??= indexMoviesInBackground(
       url,
       onProgress: (read) => movieIndexProgress.value = read,
+      cacheFile: _catalog?.fileFor('index_movies.gz').path,
     ).then((index) {
       _movieIndex = index;
+      PerfLog.record(
+        'Index de recherche Films',
+        watch.elapsed,
+        index.fromDisk ? 'copie enregistrée' : 'fournisseur',
+      );
       if (kDebugMode) print('🔎 [Search] ${index.length} films indexed');
       return index;
     }).whenComplete(() {
@@ -715,12 +750,19 @@ class XtreamServiceMobile {
       return Future.value(cached);
     }
     final url = _apiUrl('get_series');
+    final watch = Stopwatch()..start();
     if (_seriesIndexLoading == null) seriesIndexProgress.value = 0;
     return _seriesIndexLoading ??= indexSeriesInBackground(
       url,
       onProgress: (read) => seriesIndexProgress.value = read,
+      cacheFile: _catalog?.fileFor('index_series.gz').path,
     ).then((index) {
       _seriesIndex = index;
+      PerfLog.record(
+        'Index de recherche Séries',
+        watch.elapsed,
+        index.fromDisk ? 'copie enregistrée' : 'fournisseur',
+      );
       if (kDebugMode) print('🔎 [Search] ${index.length} series indexed');
       return index;
     }).whenComplete(() {
@@ -743,87 +785,20 @@ class XtreamServiceMobile {
   }
 
   /// Get all series
-  Future<List<model.Series>> getSeries() async {
-    try {
-      final response = await _dio.get(
-        '$_baseUrl/player_api.php',
-        queryParameters: {
-          'username': _username,
-          'password': _password,
-          'action': 'get_series',
-        },
-        options: Options(receiveTimeout: const Duration(seconds: 45)),
-      );
-      if (response.statusCode == 200 && response.data is List) {
-        return (response.data as List)
-            .map((e) => model.Series.fromJson(e))
-            .toList();
-      }
-      if (kDebugMode) {
-        print(
-            '⚠️ get_series returned unexpected status or type: ${response.statusCode}');
-      }
-      return [];
-    } catch (e) {
-      return [];
-    }
-  }
-
   /// Get series paginated / filtered by category
-  Future<List<model.Series>> getSeriesPaginated({String? categoryId}) async {
-    try {
-      final queryParams = {
-        'username': _username,
-        'password': _password,
-        'action': 'get_series',
-      };
-
-      if (categoryId != null && categoryId.isNotEmpty) {
-        queryParams['category_id'] = categoryId;
-      }
-
-      final response = await _dio.get(
-        '$_baseUrl/player_api.php',
-        queryParameters: queryParams,
-        options: Options(receiveTimeout: const Duration(seconds: 30)),
+  Future<List<model.Series>> getSeriesPaginated({String? categoryId}) =>
+      _catalogList(
+        'get_series',
+        (json) => model.Series.fromJson(json),
+        categoryId: categoryId ?? '',
       );
-
-      if (response.statusCode == 200 && response.data is List) {
-        return (response.data as List)
-            .map((e) => model.Series.fromJson(e))
-            .toList();
-      }
-      return [];
-    } catch (e) {
-      if (kDebugMode) print('❌ Error loading series by category: $e');
-      return [];
-    }
-  }
 
   /// Get series categories
-  Future<List<model.Category>> getSeriesCategories() async {
-    try {
-      final response = await _dio.get(
-        '$_baseUrl/player_api.php',
-        queryParameters: {
-          'username': _username,
-          'password': _password,
-          'action': 'get_series_categories',
-        },
-        options: Options(receiveTimeout: const Duration(seconds: 15)),
+  Future<List<model.Category>> getSeriesCategories() => _catalogList(
+        'get_series_categories',
+        (json) => model.Category.fromJson(json),
+        timeout: const Duration(seconds: 15),
       );
-
-      if (response.statusCode == 200 && response.data is List) {
-        return (response.data as List)
-            .map((e) => model.Category.fromJson(e))
-            .toList();
-      }
-      return [];
-    } catch (e) {
-      if (kDebugMode) print('❌ Error loading series categories: $e');
-      return [];
-    }
-  }
 
   /// Get series info
   Future<model.SeriesInfo?> getSeriesInfo(String seriesId) async {
@@ -866,11 +841,20 @@ class XtreamServiceMobile {
   }
 
   /// Clear cache
+  /// « Actualiser »: forgets everything, in memory and on disk.
   void clearCache() {
+    clearCatalog();
+    _clearMemory();
+    unawaited(_catalog?.clear(prefix: 'index_'));
+  }
+
+  void _clearMemory() {
     _epgBatchCache.clear();
     _inFlightBatches.clear();
     _movieIndex = null;
     _seriesIndex = null;
+    _memory.clear();
+    _catalogLoading.clear();
   }
 
   /// Drop the XMLTV index (keeps its disk cache) and allow a fresh attempt.
@@ -910,7 +894,8 @@ class XtreamServiceMobile {
 
   /// Dispose service resources
   void dispose() {
-    clearCache();
+    // The disk copy stays: it is what makes the next start instant.
+    _clearMemory();
     _channelIndex.clear();
     _xmltv.clear();
     _dio.close(force: true);
@@ -919,5 +904,6 @@ class XtreamServiceMobile {
 
 /// `#### FRANCE VIP RAW ####`: a title some providers put at the top of each
 /// group as a fake channel. It has no stream, so it is never listed.
-bool isSeparatorChannel(String name) =>
-    RegExp(r'^\s*(#{2,}|={3,}|-{3,}|\*{3,})').hasMatch(name);
+bool isSeparatorChannel(String name) => _separator.hasMatch(name);
+
+final RegExp _separator = RegExp(r'^\s*(#{2,}|={3,}|-{3,}|\*{3,})');
