@@ -15,6 +15,7 @@ import 'package:xtremobile/features/iptv/widgets/app_update_dialog.dart';
 import 'package:xtremobile/core/utils/perf_log.dart';
 import 'package:xtremobile/core/theme/app_decorations.dart';
 import 'package:xtremobile/core/theme/app_theme.dart';
+import 'package:xtremobile/features/iptv/screens/backup_transfer_screen.dart';
 import 'package:xtremobile/features/iptv/screens/mobile_playlist_selection_screen.dart';
 
 /// Simplified mobile settings tab - optimized for TV remote control
@@ -432,7 +433,33 @@ class _MobileSettingsTabState extends ConsumerState<MobileSettingsTab> {
         },
       ),
       const SizedBox(height: 24),
+      _buildSectionHeader('Sauvegarde et transfert'),
+      _buildSettingItem(
+        icon: Icons.upload_rounded,
+        title: 'Envoyer vers un autre appareil',
+        subtitle: 'Favoris, listes, reprises et réglages, sur le même Wi-Fi '
+            'ou en fichier (QR code)',
+        value: '',
+        onTap: () => _openTransfer(sending: true),
+      ),
+      _buildSettingItem(
+        icon: Icons.download_rounded,
+        title: 'Recevoir une sauvegarde',
+        subtitle: 'Depuis un autre appareil XtremFlow ou un fichier',
+        value: '',
+        onTap: () => _openTransfer(sending: false),
+      ),
+      const SizedBox(height: 24),
     ];
+  }
+
+  void _openTransfer({required bool sending}) {
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => BackupTransferScreen(sending: sending),
+      ),
+    );
   }
 
   /// Last measured loading times ([PerfLog]): names what is slow on this
