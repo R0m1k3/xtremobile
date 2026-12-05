@@ -10,6 +10,7 @@ import 'package:xtremobile/features/iptv/widgets/mobile_series_tab.dart';
 import 'package:xtremobile/features/iptv/widgets/mobile_settings_tab.dart';
 import 'package:xtremobile/features/iptv/widgets/mobile_resume_tab.dart';
 import 'package:xtremobile/features/iptv/widgets/app_update_dialog.dart';
+import 'package:xtremobile/features/iptv/screens/mobile_global_search_screen.dart';
 import 'package:xtremobile/mobile/providers/mobile_xtream_providers.dart';
 
 class MobileDashboardScreen extends ConsumerStatefulWidget {
@@ -57,6 +58,7 @@ class _MobileDashboardScreenState extends ConsumerState<MobileDashboardScreen> {
         onIndexChanged: (index) {
           ref.read(mobileDashboardIndexProvider.notifier).state = index;
         },
+        onSearch: () => openGlobalSearch(context, widget.playlist),
         child: IndexedStack(
           index: currentIndex,
           children: [

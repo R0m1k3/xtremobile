@@ -15,6 +15,10 @@ class Channel {
   final String categoryId;
   final String categoryName;
 
+  /// Days of catch-up the provider keeps for this channel (`tv_archive`
+  /// with `tv_archive_duration`), 0 when it has none.
+  final int archiveDays;
+
   const Channel({
     required this.streamId,
     required this.num,
@@ -24,6 +28,7 @@ class Channel {
     this.epgChannelId = '',
     required this.categoryId,
     required this.categoryName,
+    this.archiveDays = 0,
   });
 
   factory Channel.fromJson(Map<String, dynamic> json) {
@@ -37,6 +42,9 @@ class Channel {
       epgChannelId: json['epg_channel_id']?.toString() ?? '',
       categoryId: json['category_id']?.toString() ?? '',
       categoryName: json['category_name']?.toString() ?? '',
+      archiveDays: json['tv_archive']?.toString() == '1'
+          ? int.tryParse(json['tv_archive_duration']?.toString() ?? '') ?? 0
+          : 0,
     );
   }
 
@@ -50,6 +58,8 @@ class Channel {
       'epg_channel_id': epgChannelId,
       'category_id': categoryId,
       'category_name': categoryName,
+      'tv_archive': archiveDays > 0 ? 1 : 0,
+      'tv_archive_duration': archiveDays,
     };
   }
 }

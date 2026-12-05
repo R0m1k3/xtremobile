@@ -743,6 +743,50 @@ class XtreamServiceMobile {
     });
   }
 
+  CatalogIndex<model.Channel>? _channelSearchIndex;
+  Future<CatalogIndex<model.Channel>>? _channelSearchIndexLoading;
+
+  /// Same as [movieIndex] for the live channels of every group.
+  Future<CatalogIndex<model.Channel>> channelIndex() {
+    final cached = _channelSearchIndex;
+    if (cached != null &&
+        DateTime.now().difference(cached.builtAt) < _indexLifetime) {
+      return Future.value(cached);
+    }
+    final watch = Stopwatch()..start();
+    return _channelSearchIndexLoading ??= indexChannelsInBackground(
+      _apiUrl('get_live_streams'),
+      cacheFile: _catalog?.fileFor('index_channels.gz').path,
+    ).then((index) {
+      _channelSearchIndex = index;
+      PerfLog.record(
+        'Index de recherche Chaînes',
+        watch.elapsed,
+        index.fromDisk ? 'copie enregistrée' : 'fournisseur',
+      );
+      return index;
+    }).whenComplete(() => _channelSearchIndexLoading = null);
+  }
+
+  /// Channels whose name holds every word of [query]; those of
+  /// [homeCategoryIds] (the French groups) first.
+  Future<List<model.Channel>> searchChannels(
+    String query, {
+    Set<String> homeCategoryIds = const {},
+    int limit = 300,
+  }) async {
+    final index = await channelIndex();
+    final found = await index.search(
+      query,
+      limit: limit,
+      preferred: (c) => homeCategoryIds.contains(c.categoryId),
+    );
+    for (final channel in found) {
+      _channelIndex.putIfAbsent(channel.streamId, () => channel);
+    }
+    return found;
+  }
+
   /// Same as [movieIndex] for series.
   Future<CatalogIndex<model.Series>> seriesIndex() {
     final cached = _seriesIndex;
@@ -777,10 +821,12 @@ class XtreamServiceMobile {
   Future<List<model.VodItem>> searchMovies(
     String query, {
     Set<String> homeCategoryIds = const {},
+    int limit = 300,
   }) async {
     final index = await movieIndex();
     return index.search(
       query,
+      limit: limit,
       preferred: (m) => homeCategoryIds.contains(m.categoryId),
     );
   }
@@ -903,6 +949,7 @@ class XtreamServiceMobile {
     _inFlightBatches.clear();
     _movieIndex = null;
     _seriesIndex = null;
+    _channelSearchIndex = null;
     _vodInfo.clear();
     _memory.clear();
     _catalogLoading.clear();
@@ -935,10 +982,12 @@ class XtreamServiceMobile {
   Future<List<model.Series>> searchSeries(
     String query, {
     Set<String> homeCategoryIds = const {},
+    int limit = 300,
   }) async {
     final index = await seriesIndex();
     return index.search(
       query,
+      limit: limit,
       preferred: (s) => homeCategoryIds.contains(s.categoryId),
     );
   }
@@ -1022,7 +1071,3 @@ class AccountInfo {
     return parts.join(' · ');
   }
 }
-
-bool isSeparatorChannel(String name) => _separator.hasMatch(name);
-
-final RegExp _separator = RegExp(r'^\s*(#{2,}|={3,}|-{3,}|\*{3,})');

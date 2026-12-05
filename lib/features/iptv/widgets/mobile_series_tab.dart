@@ -270,18 +270,6 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
   Widget build(BuildContext context) {
     super.build(context);
     ref.listen<int>(fullCatalogRefreshTickProvider, (_, __) => _refresh());
-    ref.listen<int>(tabSearchRequestProvider, (_, __) {
-      if (ref.read(mobileDashboardIndexProvider) != 2) return;
-      _warmSearch();
-      setState(() {
-        _searchOpen = true;
-        _isSearchEditing = true;
-      });
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _searchFocusNode.requestFocus();
-        SystemChannels.textInput.invokeMethod('TextInput.show');
-      });
-    });
     final settings = ref.watch(mobileSettingsProvider);
 
     if (_categories.isEmpty && !_isLoading) {

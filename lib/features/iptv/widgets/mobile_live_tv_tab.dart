@@ -255,11 +255,6 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
       }
     });
 
-    // "Rechercher" chosen in the TV rail while this tab is visible.
-    ref.listen(tabSearchRequestProvider, (_, __) {
-      if (ref.read(mobileDashboardIndexProvider) == 0) _openSearch();
-    });
-
     // Transparent: the ambient page of the scaffold shows through the glass.
     return ColoredBox(
       color: Colors.transparent,
