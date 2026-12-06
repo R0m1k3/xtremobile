@@ -306,6 +306,25 @@ class GroupLabel {
     return out.toString().trim();
   }
 
+  /// Whether the group [raw] answers [query], on its name and its tags: the
+  /// country (`France` finds `FR| SPORT`), the prefix code (`8K`), the
+  /// superscript mentions (`VIP` finds `ⱽᴵᴾ`). Every word of the query must
+  /// be found, without case or accents.
+  static bool matches(String raw, String query) {
+    final words = sortKey(query).split(RegExp(r'\s+'))
+      ..removeWhere((w) => w.isEmpty);
+    if (words.isEmpty) return true;
+    final label = GroupLabel.parse(raw);
+    final haystack = sortKey([
+      plain(raw),
+      label.name,
+      if (label.country != null) label.country!,
+      ...label.tags,
+      _prefixCode(raw) ?? '',
+    ].join(' '));
+    return words.every(haystack.contains);
+  }
+
   static const Map<String, String> _unaccent = {
     'À': 'A', 'Â': 'A', 'Ä': 'A', 'Á': 'A', 'Ã': 'A', 'Å': 'A', //
     'Ç': 'C', 'É': 'E', 'È': 'E', 'Ê': 'E', 'Ë': 'E',

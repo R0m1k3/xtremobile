@@ -162,4 +162,31 @@ void main() {
       expect(GroupLabel.parse('DISNEY+ ADULT SWIM').isAdult, isFalse);
     });
   });
+
+  group('GroupLabel.matches', () {
+    test('finds a group by its name, without case or accents', () {
+      expect(GroupLabel.matches('FR| SÉRIES POLICIÈRES', 'policieres'), isTrue);
+      expect(GroupLabel.matches('FR| SPORT', 'cinema'), isFalse);
+    });
+
+    test('finds a group by its country, written in full or as a code', () {
+      expect(GroupLabel.matches('FR| SPORT', 'france'), isTrue);
+      expect(GroupLabel.matches('FR| SPORT', 'fr'), isTrue);
+      expect(GroupLabel.matches('DE| SPORT', 'allemagne'), isTrue);
+      expect(GroupLabel.matches('FRANCE SÉRIES', 'france'), isTrue);
+    });
+
+    test('finds a group by its superscript tags and its prefix code', () {
+      expect(GroupLabel.matches('FRANCE ⱽᴵᴾ ᴿᴬᵂ', 'vip'), isTrue);
+      expect(GroupLabel.matches('FRANCE ⱽᴵᴾ ᴿᴬᵂ', 'raw'), isTrue);
+      expect(GroupLabel.matches('8K| SPORT', '8k'), isTrue);
+    });
+
+    test('every word must be found, in the name or the tags', () {
+      expect(GroupLabel.matches('FR| SPORT ᴿᴬᵂ', 'france sport'), isTrue);
+      expect(GroupLabel.matches('FR| SPORT ᴿᴬᵂ', 'raw sport'), isTrue);
+      expect(GroupLabel.matches('FR| SPORT', 'allemagne sport'), isFalse);
+      expect(GroupLabel.matches('FR| SPORT', '  '), isTrue);
+    });
+  });
 }

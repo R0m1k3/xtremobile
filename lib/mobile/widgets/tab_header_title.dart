@@ -69,6 +69,8 @@ class CatalogHeader extends StatelessWidget {
     required this.onStartEditing,
     required this.onStopEditing,
     required this.onClear,
+    this.searchGroups,
+    this.onSearchGroupsChanged,
   });
 
   final String title;
@@ -93,6 +95,11 @@ class CatalogHeader extends StatelessWidget {
   final VoidCallback onStartEditing;
   final VoidCallback onStopEditing;
   final VoidCallback onClear;
+
+  /// When set, a « Titres / Groupes et tags » choice shows under the field:
+  /// `true` searches the groups (name and tags) instead of the titles.
+  final bool? searchGroups;
+  final ValueChanged<bool>? onSearchGroupsChanged;
 
   /// Same insets as the Live TV tab on TV: clear of the overscan.
   static const tvPadding = EdgeInsets.fromLTRB(48, 16, 48, 0);
@@ -239,6 +246,26 @@ class CatalogHeader extends StatelessWidget {
               )
             else
               field,
+            if (searchGroups != null && onSearchGroupsChanged != null) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  _ScopeChip(
+                    label: 'Titres',
+                    icon: Icons.movie_outlined,
+                    selected: !searchGroups!,
+                    onPressed: () => onSearchGroupsChanged!(false),
+                  ),
+                  const SizedBox(width: 8),
+                  _ScopeChip(
+                    label: 'Groupes et tags',
+                    icon: Icons.folder_outlined,
+                    selected: searchGroups!,
+                    onPressed: () => onSearchGroupsChanged!(true),
+                  ),
+                ],
+              ),
+            ],
           ],
           const SizedBox(height: 20),
         ],
@@ -332,5 +359,78 @@ class CatalogSearchState extends StatelessWidget {
       out.write(digits[i]);
     }
     return out.toString();
+  }
+}
+
+/// One choice of « Titres / Groupes et tags », lit like every focused
+/// control of the app.
+class _ScopeChip extends StatelessWidget {
+  const _ScopeChip({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onPressed,
+  });
+
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return TVFocusable(
+      paintsOwnFocus: true,
+      scale: 1.0,
+      borderRadius: BorderRadius.circular(18),
+      onPressed: onPressed,
+      child: Builder(
+        builder: (context) {
+          final lit = TVFocusable.isFocused(context);
+          final background = lit
+              ? AppColors.focus
+              : selected
+                  ? AppColors.accentFill
+                  : AppColors.surface;
+          final ink = lit
+              ? AppColors.onFocus
+              : selected
+                  ? AppColors.accent
+                  : AppColors.textMuted;
+          return Semantics(
+            button: true,
+            selected: selected,
+            label: label,
+            child: AnimatedContainer(
+              duration: AppTheme.durationFocus,
+              curve: AppTheme.curveFocus,
+              height: 36,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              decoration: BoxDecoration(
+                color: background,
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(selected ? Icons.check : icon, size: 18, color: ink),
+                  const SizedBox(width: 6),
+                  ExcludeSemantics(
+                    child: Text(
+                      label,
+                      style: AppTheme.body(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: ink,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 }

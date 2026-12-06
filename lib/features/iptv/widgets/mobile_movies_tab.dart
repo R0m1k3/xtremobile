@@ -47,6 +47,12 @@ class _MobileMoviesTabState extends ConsumerState<MobileMoviesTab>
 
   /// TV only: the search field shows once « Rechercher » is chosen.
   bool _searchOpen = false;
+
+  /// At the groups level: the search looks at the groups (name and tags)
+  /// instead of the titles.
+  bool _searchGroups = false;
+
+  bool get _isGroupSearch => _searchGroups && _selectedCategoryId == null;
   bool _isSearching = false;
 
   /// The catalogue could not be fetched for the last search.
@@ -90,10 +96,27 @@ class _MobileMoviesTabState extends ConsumerState<MobileMoviesTab>
       }
     });
 
-    if (query.length >= 2) {
+    if (query.length >= 2 && !_isGroupSearch) {
       _searchDebounce = Timer(const Duration(milliseconds: 500), () {
         _performSearch(query);
       });
+    }
+  }
+
+  /// Switches the search between titles and groups, and runs the current
+  /// text again in the new mode.
+  void _setSearchGroups(bool groups) {
+    if (groups == _searchGroups) return;
+    _searchDebounce?.cancel();
+    setState(() {
+      _searchGroups = groups;
+      _searchResults = null;
+      _isSearching = false;
+      _searchFailed = false;
+    });
+    if (!groups) {
+      _warmSearch();
+      if (_searchQuery.length >= 2) _performSearch(_searchQuery);
     }
   }
 
@@ -141,7 +164,7 @@ class _MobileMoviesTabState extends ConsumerState<MobileMoviesTab>
   /// Starts indexing the catalogue as soon as the search opens, so the first
   /// results do not wait for the whole download.
   Future<void> _warmSearch() async {
-    if (_selectedCategoryId != null) return;
+    if (_selectedCategoryId != null || _searchGroups) return;
     try {
       final service =
           await ref.read(mobileXtreamServiceProvider(widget.playlist).future);
@@ -286,15 +309,18 @@ class _MobileMoviesTabState extends ConsumerState<MobileMoviesTab>
     }
 
     // Determine what to display
+    final bool groupSearch = _isGroupSearch && _searchQuery.isNotEmpty;
     final bool showingCategories =
-        _searchQuery.isEmpty && _selectedCategoryId == null;
+        (_searchQuery.isEmpty || groupSearch) && _selectedCategoryId == null;
     final bool showingMovies =
         _searchQuery.isEmpty && _selectedCategoryId != null;
-    final bool showingSearch = _searchQuery.isNotEmpty;
+    final bool showingSearch = _searchQuery.isNotEmpty && !groupSearch;
 
     // Filter categories based on settings
     final filteredCategories = _categories
         .where((entry) => settings.matchesMoviesFilter(entry.value))
+        .where((entry) =>
+            !groupSearch || GroupLabel.matches(entry.value, _searchQuery))
         .toList();
 
     int itemCount = 0;
@@ -391,7 +417,12 @@ class _MobileMoviesTabState extends ConsumerState<MobileMoviesTab>
                     searchBoxFocusNode: _searchBoxFocusNode,
                     searchHint: _selectedCategoryId != null
                         ? 'Rechercher dans le groupe'
-                        : 'Rechercher un film',
+                        : _searchGroups
+                            ? 'Rechercher un groupe ou un tag'
+                            : 'Rechercher un film',
+                    searchGroups:
+                        _selectedCategoryId == null ? _searchGroups : null,
+                    onSearchGroupsChanged: _setSearchGroups,
                     isSearchEditing: _isSearchEditing,
                     isSearching: _isSearching,
                     showSearchOnTv: _searchOpen,
@@ -483,6 +514,17 @@ class _MobileMoviesTabState extends ConsumerState<MobileMoviesTab>
                     child: Padding(
                       padding: EdgeInsets.all(24),
                       child: Center(child: CircularProgressIndicator()),
+                    ),
+                  ),
+
+                if (groupSearch && itemCount == 0)
+                  const SliverToBoxAdapter(
+                    child: CatalogSearchState(
+                      searching: false,
+                      failed: false,
+                      done: true,
+                      emptyText: 'Aucun groupe trouvé',
+                      unit: 'groupes',
                     ),
                   ),
 

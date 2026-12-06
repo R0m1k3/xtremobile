@@ -361,11 +361,11 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
     );
   }
 
-  /// At group level, the search filters groups by name.
+  /// At group level, the search filters groups by name and tag.
   List<model.Category> _matching(List<model.Category> items) {
     if (_searchQuery.isEmpty) return items;
     return items
-        .where((c) => c.categoryName.toLowerCase().contains(_searchQuery))
+        .where((c) => GroupLabel.matches(c.categoryName, _searchQuery))
         .toList();
   }
 
@@ -478,7 +478,7 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
                 ),
                 if (_searchOpen || _searchQuery.isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  _searchField('Rechercher un groupe', tv: true),
+                  _searchField('Rechercher un groupe ou un tag', tv: true),
                 ],
               ],
             ),
@@ -795,7 +795,7 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
             sliver: SliverToBoxAdapter(
-              child: _searchField('Rechercher un groupe'),
+              child: _searchField('Rechercher un groupe ou un tag'),
             ),
           ),
           if (groups.favorites.isNotEmpty) ...[
