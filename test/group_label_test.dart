@@ -110,38 +110,47 @@ void main() {
   });
 
   group('GroupLabel.homeFirst', () {
-    test('France, then other countries in French, then adults, then the rest',
-        () {
+    test('France first, then the other tags A to Z, untagged groups last', () {
       final sorted = GroupLabel.homeFirst(
         [
           'UK| NEWS',
           'FOR ADULTS',
           'FR| SPORT HD/4K',
           'FRANCE SÉRIES',
+          'US| SPORTS',
           'AFR| CANAL+ VIP',
           'CA| GENERAL FR',
           'FR - FILM',
-          'NETFLIX ADULT-SWIM',
+          'DE| FILME',
+          'UK| SPORTS',
           'BELGIUM SERIES (FR)',
-          'FR - VOSTFR',
-          'EN - VOSTFR CLASSICS',
+          '8K| SPORT ON AIR',
           'VIP FRANCE',
+          'ALLEMAGNE KIDS',
+          'NETFLIX ADULT-SWIM',
         ],
         (g) => g,
       );
       expect(sorted, [
+        // France, in the provider's order.
         'FR| SPORT HD/4K',
         'FRANCE SÉRIES',
         'FR - FILM',
-        'FR - VOSTFR',
         'VIP FRANCE',
-        'CA| GENERAL FR',
-        'BELGIUM SERIES (FR)',
-        'FOR ADULTS',
-        'UK| NEWS',
+        // Tags A to Z: 8K, Afrique, Allemagne, Belgique, Canada,
+        // États-Unis, Royaume-Uni (provider's order inside one tag).
+        '8K| SPORT ON AIR',
         'AFR| CANAL+ VIP',
+        'DE| FILME',
+        'BELGIUM SERIES (FR)',
+        'CA| GENERAL FR',
+        'US| SPORTS',
+        'UK| NEWS',
+        'UK| SPORTS',
+        // No tag: A to Z by name.
+        'ALLEMAGNE KIDS',
+        'FOR ADULTS',
         'NETFLIX ADULT-SWIM',
-        'EN - VOSTFR CLASSICS',
       ]);
     });
 
