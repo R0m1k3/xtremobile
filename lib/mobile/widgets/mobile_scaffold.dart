@@ -137,6 +137,20 @@ abstract final class TvMenu {
   /// Moves the focus to the selected tab of the menu. False when there is no
   /// menu (phone, tablet) or the focus is already in it.
   static bool focusIfAway() => _current?._focusIfAway() ?? false;
+
+  /// After the next frame, gives the focus to the menu when nothing holds it
+  /// any more (the focused search field was just taken off the screen):
+  /// otherwise the remote does nothing at all.
+  static void focusIfLost() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final focus = FocusManager.instance.primaryFocus;
+      final lost = focus == null ||
+          focus is FocusScopeNode ||
+          focus.context == null ||
+          !focus.context!.mounted;
+      if (lost) focusIfAway();
+    });
+  }
 }
 
 /// TV menu bar: the tabs on the left, search and settings on the right.

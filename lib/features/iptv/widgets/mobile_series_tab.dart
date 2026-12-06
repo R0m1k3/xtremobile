@@ -352,6 +352,7 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
               _isSearchEditing = false;
               _searchOpen = false;
             });
+            TvMenu.focusIfLost();
             return;
           }
 
@@ -360,6 +361,7 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
               _isSearchEditing = false;
               _searchOpen = false;
             });
+            TvMenu.focusIfLost();
             return;
           }
 
@@ -428,6 +430,7 @@ class _MobileSeriesTabState extends ConsumerState<MobileSeriesTab>
                         _isSearchEditing = false;
                         _searchOpen = false;
                       });
+                      TvMenu.focusIfLost();
                     },
                   ),
                 ),

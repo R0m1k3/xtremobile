@@ -360,6 +360,7 @@ class _MobileMoviesTabState extends ConsumerState<MobileMoviesTab>
               _isSearchEditing = false;
               _searchOpen = false;
             });
+            TvMenu.focusIfLost();
             return;
           }
 
@@ -368,6 +369,7 @@ class _MobileMoviesTabState extends ConsumerState<MobileMoviesTab>
               _isSearchEditing = false;
               _searchOpen = false;
             });
+            TvMenu.focusIfLost();
             return;
           }
 
@@ -440,6 +442,7 @@ class _MobileMoviesTabState extends ConsumerState<MobileMoviesTab>
                         _isSearchEditing = false;
                         _searchOpen = false;
                       });
+                      TvMenu.focusIfLost();
                     },
                   ),
                 ),
