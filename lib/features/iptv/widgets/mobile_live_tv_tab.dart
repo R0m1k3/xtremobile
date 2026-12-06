@@ -50,6 +50,16 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
   /// so an app left running for days on a TV box picks up provider changes.
   static const _autoRefreshAfter = Duration(hours: 4);
 
+  /// The open group is asked again this often while it is on screen: event
+  /// channels (sport, PPV) put the match in their name, which changes during
+  /// the day. One small request per group, and only when the list is older.
+  static const _groupRefreshEvery = Duration(minutes: 5);
+
+  /// Opening a group, or coming back to it, refetches a list older than this.
+  static const _groupFreshFor = Duration(minutes: 2);
+
+  Timer? _groupTimer;
+
   /// Below this width a touch screen shows one column at a time.
   static const _splitMinWidth = 840.0;
 
@@ -82,6 +92,17 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
     WidgetsBinding.instance.addObserver(this);
     // Anchor the auto-refresh clock to this first load.
     ref.read(liveCatalogRefreshedAtProvider);
+    _groupTimer = Timer.periodic(_groupRefreshEvery, (_) {
+      // Not behind the player, another tab, or a sleeping screen.
+      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+          ref.read(mobileDashboardIndexProvider) != 0 ||
+          ModalRoute.of(context)?.isCurrent == false) {
+        return;
+      }
+      _refreshOpenGroup(
+        olderThan: _groupRefreshEvery - const Duration(seconds: 30),
+      );
+    });
     // Debounce search input to prevent per-keystroke rebuilds.
     _searchController.addListener(() {
       _searchTimer?.cancel();
@@ -98,6 +119,7 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _groupTimer?.cancel();
     _scrollController.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
@@ -115,6 +137,46 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
     final lastRefresh = ref.read(liveCatalogRefreshedAtProvider);
     if (DateTime.now().difference(lastRefresh) >= _autoRefreshAfter) {
       _refreshChannels();
+    } else {
+      _refreshOpenGroup();
+    }
+  }
+
+  /// Quietly refetches the open group when its list is older than
+  /// [olderThan]; the screen changes only if the provider's list did. The
+  /// current list stays on screen meanwhile, and if the provider fails.
+  Future<void> _refreshOpenGroup({Duration olderThan = _groupFreshFor}) async {
+    final ui = ref.read(mobileLiveTvUiStateProvider);
+    final categoryId = ui.selectedCategoryId;
+    if (categoryId == null || ui.isCategoryView || _isRefreshing) return;
+    final provider = mobileLiveChannelsByCategoryProvider((
+      widget.playlist,
+      categoryId,
+    ));
+    try {
+      // Let the first load finish: it may already come from the provider.
+      await ref.read(provider.future);
+      final service = await ref.read(
+        mobileXtreamServiceProvider(widget.playlist).future,
+      );
+      final changed = await service.refreshLiveChannels(
+        categoryId,
+        olderThan: olderThan,
+      );
+      if (!changed || !mounted) return;
+      ref.invalidate(provider);
+      // The TV panel holds a copy of the focused channel: give it the new name.
+      final focused = _focusedChannel.value;
+      if (focused == null) return;
+      final fresh = await ref.read(provider.future);
+      for (final channel in fresh) {
+        if (channel.streamId == focused.streamId) {
+          if (mounted) _focusedChannel.value = channel;
+          break;
+        }
+      }
+    } catch (_) {
+      // The list on screen stays; the next check will try again.
     }
   }
 
@@ -186,6 +248,7 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
       isCategoryView: false,
     );
     if (_searchQuery.isNotEmpty) _clearSearch();
+    _refreshOpenGroup();
   }
 
   void _backToGroups() {
@@ -524,6 +587,12 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
                 ),
               ),
               const SizedBox(width: 16),
+              _TvIconButton(
+                icon: Icons.refresh,
+                busy: _isRefreshing,
+                onPressed: _refreshChannels,
+              ),
+              const SizedBox(width: 12),
               _TvIconButton(
                 icon: _showFavoritesOnly
                     ? Icons.star_rounded
@@ -1207,6 +1276,7 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
     // Back from the player: keep PopScope from leaving the channel list.
     if (mounted) setState(() => _justReturnedFromPlayer = true);
     _previewKey.currentState?.resume();
+    _refreshOpenGroup();
   }
 }
 

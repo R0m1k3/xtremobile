@@ -123,6 +123,9 @@ class XtreamServiceMobile {
   final Set<String> _catalogRefreshing = {};
   final Map<String, List<Object>> _stale = {};
 
+  /// When each list in memory left the provider (the disk copy's age counts).
+  final Map<String, DateTime> _fetchedAt = {};
+
   /// Disk copies written before these instants are ignored (key prefix →
   /// instant of the last « Actualiser »), until their files are deleted.
   final Map<String, DateTime> _ignoreDiskBefore = {};
@@ -237,7 +240,10 @@ class XtreamServiceMobile {
     if (cached != null) {
       final items = _parseAll<T>(cached.items, parse);
       if (items.isNotEmpty) {
-        if (epoch == _catalogEpoch) _remember(key, items);
+        if (epoch == _catalogEpoch) {
+          _remember(key, items);
+          _fetchedAt[key] = DateTime.now().subtract(cached.age);
+        }
         PerfLog.record(_perfLabel(action), watch.elapsed, 'copie enregistrée');
         if (cached.age > _catalogFreshFor) {
           unawaited(_refreshCatalogList<T>(action, categoryId, parse, timeout));
@@ -251,6 +257,7 @@ class XtreamServiceMobile {
     if (items.isNotEmpty) {
       if (epoch == _catalogEpoch) {
         _remember(key, items);
+        _fetchedAt[key] = DateTime.now();
         _stale.remove(key);
         unawaited(_catalog?.write(key, raw));
       }
@@ -281,6 +288,7 @@ class XtreamServiceMobile {
       final items = _parseAll<T>(raw, parse);
       if (items.isEmpty || epoch != _catalogEpoch) return;
       _remember(key, items);
+      _fetchedAt[key] = DateTime.now();
       await _catalog?.write(key, raw);
     } finally {
       _catalogRefreshing.remove(key);
@@ -311,6 +319,7 @@ class XtreamServiceMobile {
       return true;
     });
     _catalogLoading.removeWhere((key, _) => key.startsWith(prefix));
+    _fetchedAt.removeWhere((key, _) => key.startsWith(prefix));
     _ignoreDiskBefore[prefix] = DateTime.now();
   }
 
@@ -390,10 +399,9 @@ class XtreamServiceMobile {
     if (uri == null || uri.host.isEmpty) return;
 
     try {
-      await DnsResolver.resolve(uri.host).timeout(
-        const Duration(seconds: 3),
-        onTimeout: () => null,
-      );
+      await DnsResolver.resolve(
+        uri.host,
+      ).timeout(const Duration(seconds: 3), onTimeout: () => null);
     } catch (_) {
       // DNS pre-resolution is best effort.
     }
@@ -428,10 +436,7 @@ class XtreamServiceMobile {
   Future<List<model.Channel>> getLiveChannels(String categoryId) async {
     final channels = await _catalogList<model.Channel>(
       'get_live_streams',
-      (json) {
-        final channel = model.Channel.fromJson(json);
-        return isSeparatorChannel(channel.name) ? null : channel;
-      },
+      _parseLiveChannel,
       categoryId: categoryId,
       timeout: const Duration(seconds: 15),
     );
@@ -439,6 +444,62 @@ class XtreamServiceMobile {
       _channelIndex[channel.streamId] = channel;
     }
     return channels;
+  }
+
+  static model.Channel? _parseLiveChannel(dynamic json) {
+    final channel = model.Channel.fromJson(json);
+    return isSeparatorChannel(channel.name) ? null : channel;
+  }
+
+  /// Asks the provider again for one live group when its list is older than
+  /// [olderThan]. Event channels (sport, PPV) carry the match in their name,
+  /// which changes during the day.
+  ///
+  /// Returns true when the list changed (names, logos, order, channels added
+  /// or gone): the caller then reloads the screen, which reads the new list
+  /// from memory at once. A failed fetch keeps the current list.
+  Future<bool> refreshLiveChannels(
+    String categoryId, {
+    Duration olderThan = Duration.zero,
+  }) async {
+    final key = _catalogKey('get_live_streams', categoryId);
+    final at = _fetchedAt[key];
+    if (at != null && DateTime.now().difference(at) < olderThan) return false;
+    if (!_catalogRefreshing.add(key)) return false;
+    final epoch = _catalogEpoch;
+    try {
+      final raw = await _fetchList(
+        'get_live_streams',
+        categoryId,
+        const Duration(seconds: 15),
+      );
+      final items = _parseAll<model.Channel>(raw, _parseLiveChannel);
+      if (items.isEmpty || epoch != _catalogEpoch) return false;
+      final before = _memory[key];
+      _remember(key, items);
+      _fetchedAt[key] = DateTime.now();
+      for (final channel in items) {
+        _channelIndex[channel.streamId] = channel;
+      }
+      unawaited(_catalog?.write(key, raw));
+      return before is! List<model.Channel> || !sameChannels(before, items);
+    } finally {
+      _catalogRefreshing.remove(key);
+    }
+  }
+
+  /// Same channels, in the same order, with the same names and logos.
+  @visibleForTesting
+  static bool sameChannels(List<model.Channel> a, List<model.Channel> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].streamId != b[i].streamId ||
+          a[i].name != b[i].name ||
+          a[i].streamIcon != b[i].streamIcon) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /// Get SHORT EPG for a SINGLE channel (legacy, avoid - use getBatchEPG instead)
@@ -577,10 +638,10 @@ class XtreamServiceMobile {
             // Fallback to first entry if no current program found
             current ??= Map<String, dynamic>.from(listings.first as Map);
 
-            result[streamId] = model.ShortEPG.fromJson(
-              {...current, 'id': streamId},
-              next: _nextListing(listings, current, streamId),
-            );
+            result[streamId] = model.ShortEPG.fromJson({
+              ...current,
+              'id': streamId,
+            }, next: _nextListing(listings, current, streamId));
           }
         }
       } catch (e) {
@@ -708,11 +769,13 @@ class XtreamServiceMobile {
   final ValueNotifier<int?> seriesIndexProgress = ValueNotifier(null);
 
   String _apiUrl(String action) =>
-      Uri.parse('$_baseUrl/player_api.php').replace(queryParameters: {
-        'username': _username,
-        'password': _password,
-        'action': action,
-      }).toString();
+      Uri.parse('$_baseUrl/player_api.php').replace(
+        queryParameters: {
+          'username': _username,
+          'password': _password,
+          'action': action,
+        },
+      ).toString();
 
   /// Every film, downloaded and indexed in a background isolate, then kept
   /// [_indexLifetime]. Safe to call early (search opened) to get ahead.
@@ -877,10 +940,7 @@ class XtreamServiceMobile {
           });
         }
 
-        return model.SeriesInfo(
-          series: seriesModel,
-          episodes: episodesMap,
-        );
+        return model.SeriesInfo(series: seriesModel, episodes: episodesMap);
       }
       return null;
     } catch (e) {
