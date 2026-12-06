@@ -1764,7 +1764,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     final name = _trackName(tracks[i].language, tracks[i].title, i);
     return tracks.length > 1
         ? 'Audio · $name · ${i + 1} sur ${tracks.length}'
-        : 'Audio · $name';
+        : 'Audio · $name · seule piste';
   }
 
   String get _subtitleValue {
@@ -1774,22 +1774,76 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     return _trackName(tracks[i].language, tracks[i].title, i);
   }
 
-  Future<void> _cycleAudioTrack() async {
+  /// `AAC · stéréo`, `AC3 · 5.1`: what tells two tracks of one language
+  /// apart. `null` when mpv knows neither.
+  String? _audioDetails(AudioTrack track) {
+    final codec = track.codec?.trim().toUpperCase();
+    final channels = switch (track.channelscount) {
+      1 => 'mono',
+      2 => 'stéréo',
+      6 => '5.1',
+      8 => '7.1',
+      null => null,
+      final n => '$n canaux',
+    };
+    final parts = [
+      if (codec != null && codec.isNotEmpty) codec,
+      if (channels != null) channels,
+    ];
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
+
+  /// Every audio track in a list, the one playing ticked: shows at once
+  /// whether the stream has anything else to offer.
+  Future<void> _chooseAudioTrack() async {
+    await _refreshActiveTracks();
+    if (!mounted) return;
     final tracks = _audioTracks;
     if (tracks.isEmpty) {
       _showToast('Aucune piste audio détectée');
       return;
     }
 
-    final current = tracks.indexWhere((t) => t.id == _activeAudioId);
-    final nextTrack = tracks[(current + 1) % tracks.length];
+    _controlsTimer?.cancel();
+    final single = tracks.length == 1;
+    final chosen = await showAppDialog<AudioTrack>(
+      context,
+      builder: (context) => AppDialog(
+        title: single ? 'Une seule piste audio' : '${tracks.length} pistes audio',
+        message: single
+            ? "Le flux ne contient pas d'autre langue."
+            : null,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < tracks.length; i++)
+              AppDialogTile(
+                icon: tracks[i].id == _activeAudioId
+                    ? Icons.check_rounded
+                    : Icons.graphic_eq_rounded,
+                label: _trackName(tracks[i].language, tracks[i].title, i),
+                value: _audioDetails(tracks[i]),
+                autofocus: tracks[i].id == _activeAudioId ||
+                    (i == 0 && !tracks.any((t) => t.id == _activeAudioId)),
+                onPressed: () => Navigator.of(context).pop(tracks[i]),
+              ),
+          ],
+        ),
+        actions: [
+          AppDialogButton(
+            label: 'Fermer',
+            onPressed: () => Navigator.of(context).pop(),
+          ),
+        ],
+      ),
+    );
 
-    await _player.setAudioTrack(nextTrack);
-    await _refreshActiveTracks();
-    _resetControlsTimer();
-
-    // TV: the lit button already shows it.
-    if (mounted && !_isTv) _showToast(_audioLabel);
+    if (chosen != null && chosen.id != _activeAudioId) {
+      await _player.setAudioTrack(chosen);
+      await _refreshActiveTracks();
+      if (mounted && !_isTv) _showToast(_audioLabel);
+    }
+    if (mounted) _resetControlsTimer();
   }
 
   /// Off → first track → … → last → off.
@@ -2196,7 +2250,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
       key: const ValueKey('osd-audio'),
       icon: Icons.graphic_eq_rounded,
       label: _audioLabel,
-      onPressed: _cycleAudioTrack,
+      onPressed: _chooseAudioTrack,
       onFocus: _resetControlsTimer,
     );
     final subtitleButton = _subtitleTracks.isEmpty
@@ -2484,7 +2538,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
               TouchIconButton(
                 icon: Icons.graphic_eq_rounded,
                 tooltip: 'Audio',
-                onPressed: _cycleAudioTrack,
+                onPressed: _chooseAudioTrack,
               ),
               if (!_isLive && _subtitleTracks.isNotEmpty)
                 TouchIconButton(
