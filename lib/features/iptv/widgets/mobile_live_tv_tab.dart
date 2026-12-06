@@ -22,6 +22,7 @@ import 'package:xtremobile/features/iptv/widgets/live_widgets.dart';
 import 'package:xtremobile/mobile/providers/mobile_settings_providers.dart';
 import 'package:xtremobile/mobile/providers/mobile_xtream_providers.dart';
 import 'package:xtremobile/mobile/widgets/mobile_scaffold.dart';
+import 'package:xtremobile/mobile/widgets/tab_header_title.dart';
 import 'package:xtremobile/mobile/widgets/tv_focusable.dart';
 
 /// How the Live tab is laid out.
@@ -66,6 +67,11 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
+
+  /// TV: the search box itself, where the focus goes back when typing ends
+  /// (OK of the keyboard, ▲▼, Back). Without it the focus went nowhere and
+  /// the remote stopped working.
+  final FocusNode _searchBoxFocusNode = FocusNode(debugLabel: 'live search box');
   String _searchQuery = '';
   bool _showFavoritesOnly = false;
 
@@ -123,6 +129,7 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
     _scrollController.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
+    _searchBoxFocusNode.dispose();
     _searchTimer?.cancel();
     _focusedChannel.dispose();
     super.dispose();
@@ -238,6 +245,11 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
       _searchOpen = false;
       _isSearchEditing = false;
     });
+    TvMenu.focusIfLost();
+  }
+
+  void _stopSearchEditing() {
+    if (mounted) setState(() => _isSearchEditing = false);
   }
 
   void _openGroup(model.Category category) {
@@ -1180,7 +1192,31 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
           Expanded(
             child: ExcludeFocus(
               excluding: !editable,
-              child: TextField(
+              child: Focus(
+                canRequestFocus: false,
+                skipTraversal: true,
+                // TV, typing: ▲▼ and Back give the focus back to the box
+                // (and on to the groups for ▼) instead of staying trapped.
+                onKeyEvent: (node, event) {
+                  if (!tv || event is KeyUpEvent) return KeyEventResult.ignored;
+                  final key = event.logicalKey;
+                  TraversalDirection? toward;
+                  if (key == LogicalKeyboardKey.arrowDown) {
+                    toward = TraversalDirection.down;
+                  } else if (key == LogicalKeyboardKey.arrowUp) {
+                    toward = TraversalDirection.up;
+                  } else if (key != LogicalKeyboardKey.goBack &&
+                      key != LogicalKeyboardKey.escape) {
+                    return KeyEventResult.ignored;
+                  }
+                  CatalogHeader.leaveField(
+                    _searchBoxFocusNode,
+                    _stopSearchEditing,
+                    toward: toward,
+                  );
+                  return KeyEventResult.handled;
+                },
+                child: TextField(
                 controller: _searchController,
                 focusNode: _searchFocusNode,
                 readOnly: !editable,
@@ -1201,8 +1237,14 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
                   contentPadding: EdgeInsets.zero,
                 ),
                 onSubmitted: (_) {
-                  if (tv) setState(() => _isSearchEditing = false);
+                  if (tv) {
+                    CatalogHeader.leaveField(
+                      _searchBoxFocusNode,
+                      _stopSearchEditing,
+                    );
+                  }
                 },
+              ),
               ),
             ),
           ),
@@ -1219,6 +1261,7 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
     );
     if (!tv) return field;
     return TVFocusable(
+      focusNode: _searchBoxFocusNode,
       scale: 1.0,
       borderRadius: BorderRadius.circular(12),
       onPressed: _openSearch,
