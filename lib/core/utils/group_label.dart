@@ -247,32 +247,72 @@ class GroupLabel {
   /// search.
   bool get isFrench => isHome || isFrenchSpeaking;
 
-  /// Groups of [home] first, then those of other countries in French, then
-  /// the adult ones, then the rest; each part keeps the order it had (the
-  /// provider's). With 900+ groups, the French ones would otherwise sit far
-  /// down the list.
+  /// Groups of [home] first, then the others sorted by their tag (the
+  /// country shown under the name, or the prefix code such as `8K`, `TS`),
+  /// A to Z without regard to accents; groups without a tag come last,
+  /// A to Z by name. Inside one tag, the provider's order is kept (it puts
+  /// its main groups first).
   static List<T> homeFirst<T>(
     Iterable<T> items,
     String Function(T item) nameOf,
   ) {
     final home = <T>[];
-    final french = <T>[];
-    final adult = <T>[];
-    final others = <T>[];
+    final tagged = <(String, int, T)>[];
+    final untagged = <(String, int, T)>[];
+    var index = 0;
     for (final item in items) {
-      final label = GroupLabel.parse(nameOf(item));
+      final raw = nameOf(item);
+      final label = GroupLabel.parse(raw);
       if (label.isHome) {
         home.add(item);
-      } else if (label.isFrenchSpeaking) {
-        french.add(item);
-      } else if (label.isAdult) {
-        adult.add(item);
+        continue;
+      }
+      final tag = label.country ?? _prefixCode(raw);
+      if (tag != null) {
+        tagged.add((sortKey(tag), index++, item));
       } else {
-        others.add(item);
+        untagged.add((sortKey(label.name), index++, item));
       }
     }
-    return [...home, ...french, ...adult, ...others];
+    int byKey((String, int, T) a, (String, int, T) b) {
+      final c = a.$1.compareTo(b.$1);
+      return c != 0 ? c : a.$2.compareTo(b.$2);
+    }
+
+    tagged.sort(byKey);
+    untagged.sort(byKey);
+    return [
+      ...home,
+      for (final e in tagged) e.$3,
+      for (final e in untagged) e.$3,
+    ];
   }
+
+  /// The code before the separator (`8K| SPORT` → `8K`), `null` when the
+  /// name has none.
+  static String? _prefixCode(String raw) {
+    final match = _prefix.firstMatch(_splitTags(raw).text);
+    if (match == null) return null;
+    final code = match[1] ?? match[2] ?? match[3] ?? match[4];
+    return code?.toUpperCase();
+  }
+
+  /// Upper case without accents: `États-Unis` sorts with the E.
+  static String sortKey(String text) {
+    final out = StringBuffer();
+    for (final char in text.toUpperCase().split('')) {
+      out.write(_unaccent[char] ?? char);
+    }
+    return out.toString().trim();
+  }
+
+  static const Map<String, String> _unaccent = {
+    'À': 'A', 'Â': 'A', 'Ä': 'A', 'Á': 'A', 'Ã': 'A', 'Å': 'A', //
+    'Ç': 'C', 'É': 'E', 'È': 'E', 'Ê': 'E', 'Ë': 'E',
+    'Î': 'I', 'Ï': 'I', 'Í': 'I', 'Ì': 'I', 'Ñ': 'N',
+    'Ô': 'O', 'Ö': 'O', 'Ó': 'O', 'Ò': 'O', 'Õ': 'O',
+    'Û': 'U', 'Ü': 'U', 'Ú': 'U', 'Ù': 'U', 'Ÿ': 'Y',
+  };
 
   /// Country and tags on one quiet line (`France · VIP RAW`), `null` when
   /// there is neither. The country is left out when it repeats the name
