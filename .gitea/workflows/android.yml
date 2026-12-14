@@ -1,0 +1,109 @@
+name: Xtremobile Android Unraid
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */6 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      IMAGE: ghcr.io/cirruslabs/flutter:3.35.3
+      OUT: /mnt/user/appdata/xtremobile-android/releases
+    steps:
+      - name: Vérifier la révision du dépôt principal
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          echo "Révision $GITHUB_SHA"
+          docker image inspect "$IMAGE" >/dev/null 2>&1 || docker pull "$IMAGE"
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]] && docker run --rm --network none -v "$OUT:/out:ro" --entrypoint sh "$IMAGE" -c 'test -s /out/xtremobile-unraid.apk && test "$(cat /out/published-main 2>/dev/null)" = "$1"' sh "$GITHUB_SHA"; then
+            echo "Révision déjà publiée."
+            echo 'build=no' >> "$GITHUB_OUTPUT"
+          else
+            echo 'build=yes' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Récupérer le code de cette révision
+        if: steps.source.outputs.build == 'yes'
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Compiler l’édition Unraid puis vérifier la signature
+        if: steps.source.outputs.build == 'yes'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          stage=$(docker volume create)
+          trap 'docker volume rm "$stage" >/dev/null || true' EXIT
+          git archive HEAD | docker run --rm -i --network none -v "$stage:/stage" --entrypoint tar "$IMAGE" -xf - -C /stage
+          docker run --rm -i --cpus=6 --memory=14g -w /stage -v "$stage:/stage" \
+            -v xtremobile_gradle:/root/.gradle -v xtremobile_pub:/root/.pub-cache \
+            --entrypoint bash "$IMAGE" -seu <<'BUILD'
+          set -o pipefail
+          gradle=android/app/build.gradle.kts
+          manifest=android/app/src/main/AndroidManifest.xml
+          updates=lib/core/services/app_update_service.dart
+          sed -i 's/applicationId = "com.xtremflow.mobile"/applicationId = "com.xtremflow.mobile.unraid"/' "$gradle"
+          sed -i 's/android:label="XtremFlow"/android:label="Xtremobile Unraid"/' "$manifest"
+          sed -i '/Future<AppUpdate?> check(String installedVersion) async {/a\    if (const bool.fromEnvironment("UNRAID")) return null;' "$updates"
+          grep -Fq 'applicationId = "com.xtremflow.mobile.unraid"' "$gradle"
+          grep -Fq 'android:label="Xtremobile Unraid"' "$manifest"
+          grep -Fq 'bool.fromEnvironment("UNRAID")' "$updates"
+          export GRADLE_OPTS='-Dorg.gradle.workers.max=4 -Dorg.gradle.daemon=false'
+          flutter pub get
+          flutter build apk --release --dart-define=UNRAID=true --target-platform android-arm,android-arm64
+          cp build/app/outputs/flutter-apk/app-release.apk /stage/app.apk
+          BUILD
+
+          # Le conteneur de compilation n'a aucun accès à la clé.
+          docker run --rm -i --network none -v "$stage:/stage:ro" -v xtremobile_unraid_signing:/keys:ro \
+            -v "$OUT:/out" -e GITHUB_SHA --entrypoint bash "$IMAGE" -seu <<'SIGN'
+          set -o pipefail
+          umask 077
+          tools=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -1)
+          test -x "$tools"
+          test -s /keys/release.p12
+          test -s /keys/password
+          test -f /stage/app.apk && test ! -L /stage/app.apk
+          dir=$(dirname "$tools")
+          test "$("$dir/aapt" dump badging /stage/app.apk | sed -n "s/^package: name='\([^']*\)'.*/\1/p")" = com.xtremflow.mobile.unraid
+          "$tools" sign --ks /keys/release.p12 --ks-key-alias unraid --ks-pass file:/keys/password --out /tmp/signed.apk /stage/app.apk
+          "$tools" verify --verbose --print-certs /tmp/signed.apk > /tmp/verification
+          grep 'certificate SHA-256 digest:' /tmp/verification > /tmp/cert
+          cd /out
+          cmp /tmp/cert certificate.txt
+          echo "Signature valide et certificat Unraid inchangé."
+          install -m 644 /tmp/signed.apk .next.apk
+          mv .next.apk xtremobile-unraid.apk
+          echo "$GITHUB_SHA" > revision.txt
+          sha256sum xtremobile-unraid.apk > SHA256SUMS
+          chmod 644 SHA256SUMS revision.txt
+          SIGN
+          mkdir dist-unraid
+          docker run --rm --network none -v "$OUT:/out:ro" --entrypoint tar "$IMAGE" -C /out -cf - xtremobile-unraid.apk certificate.txt SHA256SUMS revision.txt | tar -xf - -C dist-unraid
+          (cd dist-unraid && sha256sum -c SHA256SUMS)
+
+      - name: Publier l’APK sur le dépôt principal
+        if: steps.source.outputs.build == 'yes'
+        uses: actions/upload-artifact@v3
+        with:
+          name: xtremobile-unraid
+          path: dist-unraid/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Mémoriser la révision publiée
+        if: steps.source.outputs.build == 'yes'
+        run: docker run --rm --network none -v "$OUT:/out" --entrypoint sh "$IMAGE" -c 'cp /out/revision.txt /out/published-main'
