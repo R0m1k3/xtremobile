@@ -19,6 +19,7 @@ import 'package:xtremobile/features/iptv/screens/northlive_screen.dart';
 import 'package:xtremobile/features/iptv/screens/native_player_screen.dart';
 import 'package:xtremobile/features/iptv/widgets/channel_preview.dart';
 import 'package:xtremobile/features/iptv/widgets/live_widgets.dart';
+import 'package:xtremobile/features/iptv/widgets/replay_picker.dart';
 import 'package:xtremobile/mobile/providers/mobile_settings_providers.dart';
 import 'package:xtremobile/mobile/providers/mobile_xtream_providers.dart';
 import 'package:xtremobile/mobile/widgets/mobile_scaffold.dart';
@@ -439,6 +440,45 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
     ref.read(mobileFavoritesProvider.notifier).toggle(channel.streamId);
   }
 
+  /// Long press on a channel: favourite at once, or, when the channel has
+  /// catch-up, a choice between its replay and the favourite.
+  Future<void> _channelMenu(Channel channel) async {
+    if (channel.archiveDays <= 0) {
+      _toggleChannelFavorite(channel);
+      return;
+    }
+    final favorite = ref.read(mobileFavoritesProvider).contains(
+          channel.streamId,
+        );
+    final action = await showAppSheet<String>(
+      context,
+      title: channel.name,
+      builder: (sheetContext) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AppDialogTile(
+            icon: Icons.history_rounded,
+            label: 'Replay',
+            value: '${channel.archiveDays} '
+                'jour${channel.archiveDays > 1 ? 's' : ''}',
+            autofocus: true,
+            onPressed: () => Navigator.pop(sheetContext, 'replay'),
+          ),
+          const SizedBox(height: 8),
+          AppDialogTile(
+            icon: favorite ? Icons.star_rounded : Icons.star_outline_rounded,
+            label: favorite ? 'Retirer des favoris' : 'Ajouter aux favoris',
+            onPressed: () => Navigator.pop(sheetContext, 'favorite'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'favorite') _toggleChannelFavorite(channel);
+    if (action == 'replay') await openReplay(context, widget.playlist, channel);
+  }
+
   // ─── TV ────────────────────────────────────────────────────────────────────
 
   static const _tvPadding = EdgeInsets.fromLTRB(48, 16, 48, 28);
@@ -651,8 +691,7 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
                               onFocus: () => _focusedChannel.value = channel,
                               onPressed: () =>
                                   _playChannel(context, channel, channels, i),
-                              onLongPress: () =>
-                                  _toggleChannelFavorite(channel),
+                              onLongPress: () => _channelMenu(channel),
                             );
                           },
                         ),
@@ -967,7 +1006,7 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
                       isFavorite: favorites.contains(channel.streamId),
                       onPressed: () =>
                           _playChannel(context, channel, channels, i),
-                      onLongPress: () => _toggleChannelFavorite(channel),
+                      onLongPress: () => _channelMenu(channel),
                     );
                   },
                 ),
@@ -1155,8 +1194,7 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
                               isFavorite: favorites.contains(channel.streamId),
                               onPressed: () =>
                                   _playChannel(context, channel, channels, i),
-                              onLongPress: () =>
-                                  _toggleChannelFavorite(channel),
+                              onLongPress: () => _channelMenu(channel),
                             );
                           },
                         );

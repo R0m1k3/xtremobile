@@ -633,6 +633,15 @@ class ChannelRow extends ConsumerWidget {
                               ),
                             ),
                           ),
+                          if (channel.archiveDays > 0)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 6),
+                              child: Icon(
+                                Icons.history_rounded,
+                                size: 16,
+                                color: secondary,
+                              ),
+                            ),
                           if (isFavorite)
                             Padding(
                               padding: const EdgeInsets.only(left: 6),
@@ -761,6 +770,15 @@ class ChannelTile extends ConsumerWidget {
                             ),
                           ),
                         ),
+                        if (channel.archiveDays > 0)
+                          const Padding(
+                            padding: EdgeInsets.only(right: 4),
+                            child: Icon(
+                              Icons.history_rounded,
+                              size: 16,
+                              color: AppColors.textMuted,
+                            ),
+                          ),
                         if (isFavorite)
                           const Icon(
                             Icons.star_rounded,
