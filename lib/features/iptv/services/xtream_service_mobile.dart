@@ -1028,9 +1028,10 @@ class XtreamServiceMobile {
   /// A recording of [programme] on [streamId] (catch-up), when the provider
   /// keeps one. Xtream's form: `timeshift/<user>/<pass>/<minutes>/<start>/<id>`.
   String? getReplayUrl(String streamId, EpgProgramme programme) {
-    final start = programme.archiveStart;
+    // A little before and after the guide's times (often a few minutes off).
+    final start = programme.replayStart;
     if (start.isEmpty) return null;
-    final minutes = programme.length.inMinutes.clamp(1, 24 * 60);
+    final minutes = programme.replayMinutes;
     return '$_baseUrl/timeshift/$_username/$_password/$minutes/$start/'
         '$streamId.ts';
   }

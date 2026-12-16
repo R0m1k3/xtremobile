@@ -16,6 +16,7 @@ import 'package:xtremobile/features/iptv/services/xtream_service_mobile.dart';
 import 'package:xtremobile/features/iptv/widgets/action_pill.dart';
 import 'package:xtremobile/features/iptv/widgets/live_widgets.dart';
 import 'package:xtremobile/features/iptv/widgets/player_osd.dart';
+import 'package:xtremobile/features/iptv/widgets/replay_picker.dart';
 import 'package:xtremobile/mobile/providers/mobile_settings_providers.dart';
 import 'package:xtremobile/mobile/providers/mobile_xtream_providers.dart';
 import 'package:xtremobile/mobile/widgets/tv_focusable.dart';
@@ -138,32 +139,15 @@ class _MobileGuideScreenState extends ConsumerState<MobileGuideScreen> {
     );
   }
 
-  Future<void> _replay(model.Channel channel, EpgProgramme programme) async {
-    final service = await _service;
-    final url = service.getReplayUrl(channel.streamId, programme);
-    if (url == null || !mounted) return;
-    await Navigator.push(
-      context,
-      MaterialPageRoute<void>(
-        builder: (_) => NativePlayerScreen(
-          streamId: channel.streamId,
-          title: programme.title.isEmpty ? channel.name : programme.title,
-          playlist: widget.playlist,
-          streamType: model.StreamType.vod,
-          replayUrl: url,
-        ),
-      ),
-    );
-  }
+  Future<void> _replay(model.Channel channel, EpgProgramme programme) =>
+      playReplay(context, widget.playlist, channel, programme);
 
   Future<void> _openProgramme(int index, EpgProgramme programme) async {
     final channel = _channels![index];
     final now = DateTime.now();
     final past = !programme.end.isAfter(now);
-    final canReplay = past &&
-        programme.hasArchive &&
-        channel.archiveDays > 0 &&
-        programme.archiveStart.isNotEmpty;
+    final canReplay =
+        past && channel.archiveDays > 0 && programme.canReplayAt(now);
     final when = '${formatClock(programme.start)} – '
         '${formatClock(programme.end)} · ${channel.name}';
 
@@ -205,6 +189,17 @@ class _MobileGuideScreenState extends ConsumerState<MobileGuideScreen> {
                 value: 'depuis le début',
                 autofocus: true,
                 onPressed: () => run(() => _replay(channel, programme)),
+              ),
+              const SizedBox(height: 8),
+            ],
+            if (channel.archiveDays > 0) ...[
+              AppDialogTile(
+                icon: Icons.history_rounded,
+                label: 'Replay de la chaîne',
+                value: 'tous les programmes à revoir',
+                onPressed: () => run(
+                  () => openReplay(context, widget.playlist, channel),
+                ),
               ),
               const SizedBox(height: 8),
             ],

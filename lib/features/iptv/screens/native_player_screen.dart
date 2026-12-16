@@ -11,6 +11,7 @@ import 'package:xtremobile/core/utils/form_factor.dart';
 import 'package:xtremobile/core/widgets/app_dialog.dart';
 import 'package:xtremobile/features/iptv/widgets/live_widgets.dart';
 import 'package:xtremobile/features/iptv/widgets/player_osd.dart';
+import 'package:xtremobile/features/iptv/widgets/replay_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:xtremobile/core/models/iptv_models.dart' as model;
 import 'package:xtremobile/core/models/playlist_config.dart';
@@ -786,6 +787,36 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
   /// Stops the stream for good (resume position saved) without touching the
   /// wakelock: used before handing over to another player screen, so that
   /// the subscription's single connection is free when it opens.
+  /// The live channel on screen when the provider keeps its programmes.
+  model.Channel? get _replayChannel {
+    if (!_isLive || !_hasChannels || widget.northlive) return null;
+    final ch = widget.channels![_currentIndex];
+    return ch.archiveDays > 0 ? ch : null;
+  }
+
+  /// « Replay »: pick a past programme of this channel; the recording then
+  /// takes this screen's place (the live stream is stopped first: one
+  /// connection on most subscriptions).
+  Future<void> _openReplay() async {
+    final channel = _replayChannel;
+    if (channel == null) return;
+    _controlsTimer?.cancel();
+    final programme = await pickReplay(context, widget.playlist, channel);
+    if (!mounted) return;
+    if (programme == null) {
+      _resetControlsTimer();
+      return;
+    }
+    _stopPlayback();
+    await playReplay(
+      context,
+      widget.playlist,
+      channel,
+      programme,
+      replace: true,
+    );
+  }
+
   void _stopPlayback() {
     if (_isReleased) return;
     _isReleased = true;
@@ -2328,6 +2359,15 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
                   onFocus: _resetControlsTimer,
                   iconSize: 22,
                 ),
+              if (_replayChannel != null)
+                OsdButton(
+                  key: const ValueKey('osd-replay'),
+                  icon: Icons.replay_rounded,
+                  label: 'Replay',
+                  onPressed: _openReplay,
+                  onFocus: _resetControlsTimer,
+                  iconSize: 22,
+                ),
               const OsdSeparator(),
               if (_hasChannels)
                 OsdButton(
@@ -2655,6 +2695,13 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
               label: 'Dernière chaîne',
               value: widget.channels![_lastChannelIndex!].name,
               onPressed: () => run(_recallLastChannel),
+            ),
+          if (_replayChannel != null)
+            AppDialogTile(
+              icon: Icons.replay_rounded,
+              label: 'Replay',
+              value: 'revoir un programme passé',
+              onPressed: () => run(_openReplay),
             ),
           AppDialogTile(
             icon: Icons.bedtime_outlined,
