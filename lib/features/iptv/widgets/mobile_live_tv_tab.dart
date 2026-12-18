@@ -522,12 +522,14 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
                       label: 'Replay',
                       onPressed: _openReplayScreen,
                     ),
-                    const SizedBox(width: 12),
-                    _TvIconButton(
-                      icon: Icons.satellite_alt_rounded,
-                      label: 'NorthLive',
-                      onPressed: _openNorthlive,
-                    ),
+                    if (_northliveOn) ...[
+                      const SizedBox(width: 12),
+                      _TvIconButton(
+                        icon: Icons.satellite_alt_rounded,
+                        label: 'NorthLive',
+                        onPressed: _openNorthlive,
+                      ),
+                    ],
                     const Spacer(),
                     const RemoteHint(
                       before: 'Maintenir',
@@ -825,6 +827,11 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
     _previewKey.currentState?.resume();
   }
 
+  /// NorthLive stays hidden until its code is typed in the settings.
+  bool get _northliveOn => ref.watch(
+        mobileSettingsProvider.select((s) => s.northliveEnabled),
+      );
+
   Widget _northliveButton() => IconButton(
         tooltip: 'NorthLive',
         onPressed: _openNorthlive,
@@ -873,7 +880,7 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
             actions: [
               _guideButton(),
               _replayButton(),
-              _northliveButton(),
+              if (_northliveOn) _northliveButton(),
               _refreshButton(),
             ],
           ),
@@ -1128,7 +1135,7 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
                             ),
                             _guideButton(),
                             _replayButton(),
-                            _northliveButton(),
+                            if (_northliveOn) _northliveButton(),
                             _refreshButton(),
                           ],
                         ),
