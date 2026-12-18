@@ -187,6 +187,18 @@ class _MobileSettingsTabState extends ConsumerState<MobileSettingsTab> {
             },
           ),
 
+          _buildSettingItem(
+            icon: Icons.sync,
+            title: 'Synchro son / image (direct)',
+            subtitle: settings.avSyncMode == 'legacy'
+                ? 'Ancien mode : le son et l\'image jouent chacun de leur côté'
+                : 'L\'image suit le son et se recale si elle prend du retard',
+            value: settings.avSyncMode == 'legacy' ? 'Ancien' : 'Auto',
+            onTap: () => ref.read(mobileSettingsProvider.notifier).setAvSyncMode(
+                  settings.avSyncMode == 'legacy' ? 'auto' : 'legacy',
+                ),
+          ),
+
           const SizedBox(height: 24),
 
           // === GUIDE TV (EPG) ===

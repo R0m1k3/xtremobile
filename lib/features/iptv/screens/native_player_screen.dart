@@ -15,6 +15,7 @@ import 'package:xtremobile/features/iptv/widgets/replay_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:xtremobile/core/models/iptv_models.dart' as model;
 import 'package:xtremobile/core/models/playlist_config.dart';
+import 'package:xtremobile/features/iptv/services/av_sync_guard.dart';
 import 'package:xtremobile/features/iptv/services/northlive_service.dart';
 import 'package:xtremobile/features/iptv/services/xtream_service_mobile.dart';
 import 'package:xtremobile/mobile/providers/library_providers.dart';
@@ -404,20 +405,24 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
       // --- Décodage hardware — Direct Surface ---
       (_player.platform as dynamic)?.setProperty('hwdec', 'mediacodec');
 
-      // --- Synchronisation A/V : mode desync (clé anti-rattrapage) ---
-      // video-sync: desync = audio et vidéo jouent indépendamment, AUCUN ajustement de vitesse.
-      // C'est le mode le plus stable pour les flux live IPTV :
-      //   - pas de fast-forward pour rattraper l'audio
-      //   - pas de slow-down pour attendre la vidéo
-      //   - identique au comportement natif ExoPlayer de TiviMate
-      // video-sync: audio (ancien) ajustait la vitesse lecture selon l'horloge audio
-      // ⇒ si audio dérive ou est en avance après un rebuffer : fast-forward visible = RATTRAPAGE
-      (_player.platform as dynamic)?.setProperty('correct-pts', 'no');
-      (_player.platform as dynamic)?.setProperty('video-sync', 'desync');
-      // autosync non applicable en mode desync, supprimé
-
-      // --- Qualité image : JAMAIS de skip de frames sur du live TV ---
-      (_player.platform as dynamic)?.setProperty('framedrop', 'no');
+      // --- Synchronisation A/V ---
+      _resync = ref.read(mobileSettingsProvider).avSyncMode != 'legacy';
+      if (_resync) {
+        // The picture follows the sound's clock and the stream's own
+        // timestamps; a frame that comes too late is skipped. Nothing is
+        // sped up or slowed down. Without this, a picture that falls behind
+        // (heavy « RAW » channels, software decoding) never catches up and
+        // the gap with the sound keeps growing.
+        (_player.platform as dynamic)?.setProperty('correct-pts', 'yes');
+        (_player.platform as dynamic)?.setProperty('video-sync', 'audio');
+        (_player.platform as dynamic)?.setProperty('framedrop', 'vo');
+      } else {
+        // « Ancien mode » (Réglages) : sound and picture each on their own
+        // clock, timestamps ignored, no frame ever skipped — as up to 1.20.0.
+        (_player.platform as dynamic)?.setProperty('correct-pts', 'no');
+        (_player.platform as dynamic)?.setProperty('video-sync', 'desync');
+        (_player.platform as dynamic)?.setProperty('framedrop', 'no');
+      }
     } else {
       // VOD PROFILE: Radical Compatibility (Software Mode)
       // Pour VOD, on garde correct-pts:yes (précision de position nécessaire pour le seek)
@@ -1178,6 +1183,44 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
 
   int _watchdogStallCount = 0;
 
+  /// Live, unless « Ancien mode » is chosen: sound and picture are kept
+  /// together (see initState) and [_avSync] watches what is left of the gap.
+  bool _resync = false;
+  final AvSyncGuard _avSync = AvSyncGuard();
+
+  /// Another channel: forget the gap of the previous one.
+  void _resetAvSync() {
+    if (_avSync.dropping) {
+      (_player.platform as dynamic)?.setProperty('framedrop', 'vo');
+    }
+    _avSync.reset();
+  }
+
+  /// Reads the player's own measure of the gap and acts when it lasts.
+  Future<void> _checkAvSync() async {
+    if (!_resync || !_isPlaying) return;
+    double? gap;
+    try {
+      final platform = _player.platform as dynamic;
+      gap = double.tryParse(
+        (await platform?.getProperty('avsync') as String?) ?? '',
+      );
+    } catch (_) {}
+    if (!mounted || _isReleased) return;
+    switch (_avSync.sample(gap)) {
+      case AvSyncAction.none:
+        break;
+      case AvSyncAction.dropLateFrames:
+        debugPrint('MediaKitPlayer: A/V gap ${gap}s — dropping late frames');
+        (_player.platform as dynamic)
+            ?.setProperty('framedrop', 'decoder+vo');
+      case AvSyncAction.reload:
+        debugPrint('MediaKitPlayer: A/V gap ${gap}s — reloading the stream');
+        _lastPositionChangeTime = DateTime.now();
+        unawaited(_loadStream());
+    }
+  }
+
   /// [v23.0] Watchdog revampé — Détection temporelle basée sur la POSITION réelle.
   ///
   /// Problème de l'ancienne version :
@@ -1202,6 +1245,8 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     // Vérifie toutes les 10s, mais seuil de reconnexion à 60s de position gelée
     _liveWatchdog = Timer.periodic(const Duration(seconds: 10), (_) {
       if (!mounted || _isReleased) return;
+
+      unawaited(_checkAvSync());
 
       // Si le player joue et la position avance : tout va bien, reset
       if (_isPlaying && _lastPositionChangeTime != null) {
@@ -1481,6 +1526,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     _zapTimer?.cancel();
     _northliveServer = 0;
     _northliveRewinds = 0;
+    _resetAvSync();
     setState(() {
       _currentIndex = index;
       _epg = null;
@@ -1502,6 +1548,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     _zapTimer?.cancel();
     _northliveServer = 0;
     _northliveRewinds = 0;
+    _resetAvSync();
     _channelListTimer?.cancel();
     setState(() {
       _currentIndex = index;
@@ -2932,6 +2979,7 @@ class _StatsOverlayWidgetState extends ConsumerState<StatsOverlayWidget> {
   String _decoder = '…';
   String _buffer = '…';
   String _picture = '…';
+  String _gap = '—';
 
   // Throttling updates
   Timer? _updateTimer;
@@ -2957,6 +3005,14 @@ class _StatsOverlayWidgetState extends ConsumerState<StatsOverlayWidget> {
               '';
       fps = (await platform?.getProperty('container-fps') as String?) ?? '';
     } catch (_) {}
+    // Its own try: the measure does not exist without sound or picture.
+    double? avsync;
+    try {
+      final platform = widget.player.platform as dynamic;
+      avsync = double.tryParse(
+        (await platform?.getProperty('avsync') as String?) ?? '',
+      );
+    } catch (_) {}
     if (!mounted) return;
 
     final codec = state.track.video.codec ?? state.track.video.decoder;
@@ -2980,8 +3036,14 @@ class _StatsOverlayWidgetState extends ConsumerState<StatsOverlayWidget> {
           ' · ${rate.toStringAsFixed(rate % 1 == 0 ? 0 : 2).replaceAll('.', ',')} i/s';
     }
 
-    if (decoder != _decoder || buffer != _buffer || picture != _picture) {
+    final gap = avsync == null ? '—' : '${(avsync * 1000).round()} ms';
+
+    if (decoder != _decoder ||
+        buffer != _buffer ||
+        picture != _picture ||
+        gap != _gap) {
       setState(() {
+        _gap = gap;
         _decoder = decoder;
         _buffer = buffer;
         _picture = picture;
@@ -3005,6 +3067,7 @@ class _StatsOverlayWidgetState extends ConsumerState<StatsOverlayWidget> {
         ('Décodeur', _decoder),
         ('Tampon', _buffer),
         ('Image', _picture),
+        ('Écart son / image', _gap),
         ('Format', widget.formatLabel),
       ],
     );
