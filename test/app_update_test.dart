@@ -85,6 +85,28 @@ void main() {
       expect(bad.existsSync(), isFalse);
     });
 
+    test('the APK of this processor wins, never the one of another', () {
+      final split = release('v2.0.0', [
+        'x-v2.0.0-arm64-v8a.apk',
+        'x-v2.0.0-armeabi-v7a.apk',
+        'x-v2.0.0.apk',
+      ]);
+      String? pick(dynamic r, List<String> abis) =>
+          updateFromRelease(r, '1.0.0', abis: abis)?.apkUrl.split('/').last;
+
+      // Fire TV: 32 bits only.
+      expect(pick(split, ['armeabi-v7a']), 'x-v2.0.0-armeabi-v7a.apk');
+      // A phone runs both: its first family.
+      expect(pick(split, ['arm64-v8a', 'armeabi-v7a']),
+          'x-v2.0.0-arm64-v8a.apk');
+      // Unknown device: the APK for everyone.
+      expect(pick(split, const []), 'x-v2.0.0.apk');
+
+      final only64 = release('v2.0.0', ['x-v2.0.0-arm64-v8a.apk']);
+      expect(pick(only64, ['armeabi-v7a']), isNull);
+      expect(pick(only64, ['arm64-v8a']), 'x-v2.0.0-arm64-v8a.apk');
+    });
+
     test('same or older release, no APK or a strange answer: nothing', () {
       expect(
           updateFromRelease(release('v1.10.3', ['a.apk']), '1.10.3'), isNull);
