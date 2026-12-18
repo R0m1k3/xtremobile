@@ -27,6 +27,10 @@ class MobileSettings {
   /// Allow the built-in community XMLTV guides as the last EPG resort.
   final bool useCommunityEpg;
 
+  /// Live sound / picture sync: 'auto' keeps them together, 'legacy' is the
+  /// behaviour up to 1.20.0 (each on its own clock).
+  final String avSyncMode;
+
   /// NorthLive is hidden until the access code is typed in the settings.
   final bool northliveEnabled;
 
@@ -44,6 +48,7 @@ class MobileSettings {
     this.deinterlacedChannels = const [],
     this.xmltvUrl = '',
     this.useCommunityEpg = true,
+    this.avSyncMode = 'auto',
     this.northliveEnabled = false,
   });
 
@@ -61,6 +66,7 @@ class MobileSettings {
     List<String>? deinterlacedChannels,
     String? xmltvUrl,
     bool? useCommunityEpg,
+    String? avSyncMode,
     bool? northliveEnabled,
   }) {
     return MobileSettings(
@@ -77,6 +83,7 @@ class MobileSettings {
       deinterlacedChannels: deinterlacedChannels ?? this.deinterlacedChannels,
       xmltvUrl: xmltvUrl ?? this.xmltvUrl,
       useCommunityEpg: useCommunityEpg ?? this.useCommunityEpg,
+      avSyncMode: avSyncMode ?? this.avSyncMode,
       northliveEnabled: northliveEnabled ?? this.northliveEnabled,
     );
   }
@@ -160,6 +167,8 @@ class MobileSettingsNotifier extends StateNotifier<MobileSettings> {
       deinterlacedChannels: deinterlacedChannels?.cast<String>() ?? [],
       xmltvUrl: xmltvUrl ?? '',
       useCommunityEpg: useCommunityEpg ?? true,
+      avSyncMode: _box?.get('avSyncMode', defaultValue: 'auto') as String? ??
+          'auto',
       northliveEnabled:
           _box?.get(northliveKey, defaultValue: false) as bool? ?? false,
     );
@@ -219,6 +228,11 @@ class MobileSettingsNotifier extends StateNotifier<MobileSettings> {
   void toggleCommunityEpg(bool value) {
     state = state.copyWith(useCommunityEpg: value);
     _box?.put('useCommunityEpg', value);
+  }
+
+  void setAvSyncMode(String mode) {
+    state = state.copyWith(avSyncMode: mode);
+    _box?.put('avSyncMode', mode);
   }
 
   /// Hive key of [MobileSettings.northliveEnabled]; never part of a backup.
