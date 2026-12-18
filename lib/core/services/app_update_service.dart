@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -10,12 +11,17 @@ class AppUpdate {
     required this.version,
     required this.apkUrl,
     required this.sizeBytes,
+    this.sha256,
   });
 
   /// `1.11.0` (the release tag without its `v`).
   final String version;
   final String apkUrl;
   final int sizeBytes;
+
+  /// The fingerprint GitHub publishes for the APK (64 hex digits), null for
+  /// a release that has none.
+  final String? sha256;
 
   String get sizeLabel => '${(sizeBytes / (1024 * 1024)).round()} Mo';
 }
@@ -57,11 +63,30 @@ AppUpdate? updateFromRelease(dynamic release, String installedVersion) {
         version: tag.replaceFirst(RegExp(r'^[vV]'), ''),
         apkUrl: url,
         sizeBytes: int.tryParse(asset['size']?.toString() ?? '') ?? 0,
+        sha256: _sha256Of(asset['digest']),
       );
     }
   }
   return null;
 }
+
+/// `sha256:<64 hex>` as GitHub writes it, else null.
+String? _sha256Of(dynamic digest) {
+  final m = RegExp(r'^sha256:([0-9a-f]{64})$')
+      .firstMatch(digest?.toString().toLowerCase() ?? '');
+  return m?[1];
+}
+
+/// The downloaded APK is not the file of the release (cut short, altered).
+class UpdateCorruptedException implements Exception {
+  const UpdateCorruptedException();
+  @override
+  String toString() => 'UpdateCorruptedException';
+}
+
+/// The SHA-256 of [file], read in pieces (an APK is tens of MB).
+Future<String> sha256OfFile(File file) async =>
+    (await sha256.bind(file.openRead()).first).toString();
 
 /// Finds, downloads and installs the app's own updates from its GitHub
 /// releases (every merge on main publishes `v<version>` with a signed APK),
@@ -99,6 +124,9 @@ class AppUpdateService {
 
   /// Downloads the APK into the cache folder the system installer may read
   /// (see `res/xml/update_paths.xml`). [onProgress] gets 0.0 → 1.0.
+  ///
+  /// Throws [UpdateCorruptedException] when the file does not have the
+  /// fingerprint of the release: it is deleted, never handed to the installer.
   Future<File> download(
     AppUpdate update, {
     void Function(double progress)? onProgress,
@@ -121,7 +149,16 @@ class AppUpdateService {
         if (size > 0) onProgress?.call((received / size).clamp(0.0, 1.0));
       },
     );
+    await checkDownloaded(file, update);
     return file;
+  }
+
+  /// Deletes [file] and throws when it is not the APK of [update].
+  static Future<void> checkDownloaded(File file, AppUpdate update) async {
+    final expected = update.sha256;
+    if (expected == null || await sha256OfFile(file) == expected) return;
+    await file.delete();
+    throw const UpdateCorruptedException();
   }
 
   /// Whether the system lets this app start an installation.

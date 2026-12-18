@@ -37,6 +37,15 @@ jobs:
 
       - run: flutter pub get
 
+      # Une erreur d'analyse ou un test rouge arrête tout avant la compilation :
+      # rien n'est publié. Les avertissements et conseils ne bloquent pas.
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      # Un fichier à la fois : catalog_cache_test échoue parfois en parallèle.
+      - name: Test
+        run: flutter test --concurrency=1
+
       # Keystore fixe injecté via secrets : sans lui, Gradle signerait avec une
       # clé debug générée sur le runner (différente à chaque build) et l'APK ne
       # s'installerait pas par-dessus une version déjà présente sur l'appareil.
