@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xtremobile/core/services/app_update_service.dart';
 import 'package:xtremobile/features/iptv/services/xtream_service_mobile.dart';
@@ -38,6 +40,49 @@ void main() {
       expect(update!.version, '1.11.0');
       expect(update.apkUrl, endsWith('xtremobile-v1.11.0.apk'));
       expect(update.sizeLabel, '62 Mo');
+    });
+
+    test('the fingerprint of the APK is read when GitHub gives one', () {
+      Map<String, dynamic> withDigest(Object? digest) => {
+            'tag_name': 'v2.0.0',
+            'assets': [
+              {
+                'name': 'a.apk',
+                'browser_download_url': 'https://example.test/a.apk',
+                'size': 10,
+                'digest': digest,
+              },
+            ],
+          };
+      final hex = 'AB' * 32;
+      expect(updateFromRelease(withDigest('sha256:$hex'), '1.0.0')!.sha256,
+          hex.toLowerCase());
+      expect(updateFromRelease(withDigest(null), '1.0.0')!.sha256, isNull);
+      expect(updateFromRelease(withDigest('md5:abcd'), '1.0.0')!.sha256, isNull);
+    });
+
+    test('a download that is not the file of the release is deleted',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('update_test');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      // SHA-256 of the three bytes "abc".
+      const abc =
+          'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+      AppUpdate update(String? sha) => AppUpdate(
+          version: '2.0.0', apkUrl: 'https://x', sizeBytes: 3, sha256: sha);
+
+      final good = File('${dir.path}/good.apk')..writeAsStringSync('abc');
+      expect(await sha256OfFile(good), abc);
+      await AppUpdateService.checkDownloaded(good, update(abc));
+      await AppUpdateService.checkDownloaded(good, update(null));
+      expect(good.existsSync(), isTrue);
+
+      final bad = File('${dir.path}/bad.apk')..writeAsStringSync('abd');
+      await expectLater(
+        AppUpdateService.checkDownloaded(bad, update(abc)),
+        throwsA(isA<UpdateCorruptedException>()),
+      );
+      expect(bad.existsSync(), isFalse);
     });
 
     test('same or older release, no APK or a strange answer: nothing', () {
