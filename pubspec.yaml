@@ -1,7 +1,7 @@
 name: xtremobile
 description: High-performance IPTV application (Android, iPhone, iPad) with Xtream Codes API
 publish_to: 'none'
-version: 1.18.0+50
+version: 1.19.0+51
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -47,6 +47,8 @@ dependencies:
   
   # Security (empreinte du code d'accès NorthLive ; déjà tirée par une dépendance)
   crypto: ^3.0.3
+  # Clé de chiffrement des playlists, gardée par le Keystore / le Keychain
+  flutter_secure_storage: ^9.2.4
   
   # Utilities
   uuid: ^4.4.0

@@ -118,7 +118,7 @@ class _BackupTransferScreenState extends ConsumerState<BackupTransferScreen> {
     final typed = await showAppTextInput(
       context,
       title: 'Numéro affiché sur l\'autre appareil',
-      hint: prefix.isEmpty ? '192.168.1.34' : 'par exemple 34',
+      hint: prefix.isEmpty ? '192.168.1.34 4829' : 'par exemple 34 4829',
       keyboardType: TextInputType.number,
       confirmLabel: 'Recevoir',
     );
@@ -137,7 +137,11 @@ class _BackupTransferScreenState extends ConsumerState<BackupTransferScreen> {
     Map<String, dynamic>? data;
     try {
       data = BackupService.parse(
-        await TransferServer.fetch(host, port: target.port),
+        await TransferServer.fetch(
+          host,
+          port: target.port,
+          key: target.key,
+        ),
       );
     } catch (_) {}
     if (!mounted) return;
@@ -145,7 +149,8 @@ class _BackupTransferScreenState extends ConsumerState<BackupTransferScreen> {
     if (data == null) {
       setState(
         () => _status = 'Rien reçu de $host. Vérifie que l\'autre appareil '
-            'affiche bien « Envoyer » et qu\'il est sur le même Wi-Fi.',
+            'affiche bien « Envoyer », que le numéro est complet et qu\'il est '
+            'sur le même Wi-Fi.',
       );
       return;
     }
