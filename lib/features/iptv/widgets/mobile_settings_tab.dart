@@ -284,6 +284,29 @@ class _MobileSettingsTabState extends ConsumerState<MobileSettingsTab> {
 
           const SizedBox(height: 24),
 
+          // === ACCÈS ===
+          _buildSectionHeader('Accès'),
+
+          settings.northliveEnabled
+              ? _buildSettingItem(
+                  icon: Icons.satellite_alt_rounded,
+                  title: 'NorthLive',
+                  subtitle: 'Visible dans Direct',
+                  value: 'Masquer',
+                  onTap: () => ref
+                      .read(mobileSettingsProvider.notifier)
+                      .lockNorthlive(),
+                )
+              : _buildSettingItem(
+                  icon: Icons.lock_outline,
+                  title: 'Code d\'accès',
+                  subtitle: 'Débloquer une fonction masquée',
+                  value: 'Saisir',
+                  onTap: _enterAccessCode,
+                ),
+
+          const SizedBox(height: 24),
+
           // === PLAYLIST ===
           _buildSectionHeader('Playlist'),
 
@@ -533,6 +556,26 @@ class _MobileSettingsTabState extends ConsumerState<MobileSettingsTab> {
             onPressed: () => Navigator.of(dialogContext).pop(),
           ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _enterAccessCode() async {
+    final code = await showAppTextInput(
+      context,
+      title: 'Code d\'accès',
+      obscure: true,
+      keyboardType: TextInputType.number,
+      confirmLabel: 'Valider',
+    );
+    if (code == null || !mounted) return;
+    final ok =
+        ref.read(mobileSettingsProvider.notifier).unlockNorthlive(code);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok ? 'NorthLive est maintenant dans Direct.' : 'Code incorrect.',
+        ),
       ),
     );
   }

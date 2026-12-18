@@ -28,7 +28,11 @@ abstract final class BackupService {
   ];
 
   /// Settings that belong to this device only.
-  static const Set<String> _deviceOnly = {'updateLaterVersion'};
+  static const Set<String> _deviceOnly = {
+    'updateLaterVersion',
+    // NorthLive is unlocked with its code on each device.
+    'northliveEnabled',
+  };
 
   /// The backup of every box of [boxes].
   static Future<Map<String, dynamic>> build(

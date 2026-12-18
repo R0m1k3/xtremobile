@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -24,6 +27,9 @@ class MobileSettings {
   /// Allow the built-in community XMLTV guides as the last EPG resort.
   final bool useCommunityEpg;
 
+  /// NorthLive is hidden until the access code is typed in the settings.
+  final bool northliveEnabled;
+
   const MobileSettings({
     this.liveTvKeywords = const [],
     this.moviesKeywords = const [],
@@ -38,6 +44,7 @@ class MobileSettings {
     this.deinterlacedChannels = const [],
     this.xmltvUrl = '',
     this.useCommunityEpg = true,
+    this.northliveEnabled = false,
   });
 
   MobileSettings copyWith({
@@ -54,6 +61,7 @@ class MobileSettings {
     List<String>? deinterlacedChannels,
     String? xmltvUrl,
     bool? useCommunityEpg,
+    bool? northliveEnabled,
   }) {
     return MobileSettings(
       liveTvKeywords: liveTvKeywords ?? this.liveTvKeywords,
@@ -69,6 +77,7 @@ class MobileSettings {
       deinterlacedChannels: deinterlacedChannels ?? this.deinterlacedChannels,
       xmltvUrl: xmltvUrl ?? this.xmltvUrl,
       useCommunityEpg: useCommunityEpg ?? this.useCommunityEpg,
+      northliveEnabled: northliveEnabled ?? this.northliveEnabled,
     );
   }
 
@@ -151,6 +160,8 @@ class MobileSettingsNotifier extends StateNotifier<MobileSettings> {
       deinterlacedChannels: deinterlacedChannels?.cast<String>() ?? [],
       xmltvUrl: xmltvUrl ?? '',
       useCommunityEpg: useCommunityEpg ?? true,
+      northliveEnabled:
+          _box?.get(northliveKey, defaultValue: false) as bool? ?? false,
     );
   }
 
@@ -208,6 +219,32 @@ class MobileSettingsNotifier extends StateNotifier<MobileSettings> {
   void toggleCommunityEpg(bool value) {
     state = state.copyWith(useCommunityEpg: value);
     _box?.put('useCommunityEpg', value);
+  }
+
+  /// Hive key of [MobileSettings.northliveEnabled]; never part of a backup.
+  static const String northliveKey = 'northliveEnabled';
+
+  // The code itself is not in the sources, only its fingerprint.
+  static const String _northliveCodeHash =
+      'b3e23b73168bb0937bf42c19780260ce7d2786e1f46f6d5ac3127054b1b68bd6';
+
+  /// Whether [code] is the access code of NorthLive.
+  static bool isNorthliveCode(String code) =>
+      sha256.convert(utf8.encode('xtremflow:northlive:${code.trim()}'))
+          .toString() ==
+      _northliveCodeHash;
+
+  /// Shows NorthLive when [code] is right; false otherwise.
+  bool unlockNorthlive(String code) {
+    if (!isNorthliveCode(code)) return false;
+    state = state.copyWith(northliveEnabled: true);
+    _box?.put(northliveKey, true);
+    return true;
+  }
+
+  void lockNorthlive() {
+    state = state.copyWith(northliveEnabled: false);
+    _box?.put(northliveKey, false);
   }
 
 }
