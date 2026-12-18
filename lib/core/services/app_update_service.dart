@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:device_info_plus/device_info_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -48,26 +49,45 @@ int compareVersions(String a, String b) {
 
 /// The update found in GitHub's answer for the latest release, or null when
 /// the installed version is already that one (or the release has no APK).
-AppUpdate? updateFromRelease(dynamic release, String installedVersion) {
+///
+/// A release may hold one APK per processor family
+/// (`…-armeabi-v7a.apk`, `…-arm64-v8a.apk`) next to, or instead of, the one
+/// for every device: the first of [abis] (the device's, best first) that has
+/// its own APK wins, then the APK for every device. An APK made for another
+/// processor is never chosen: it would not install.
+AppUpdate? updateFromRelease(
+  dynamic release,
+  String installedVersion, {
+  List<String> abis = const [],
+}) {
   if (release is! Map) return null;
   final tag = release['tag_name']?.toString() ?? '';
   if (tag.isEmpty || compareVersions(tag, installedVersion) <= 0) return null;
   final assets = release['assets'];
   if (assets is! List) return null;
+  const families = ['armeabi-v7a', 'arm64-v8a', 'x86_64', 'x86'];
+  final byFamily = <String, AppUpdate>{};
   for (final asset in assets) {
     if (asset is! Map) continue;
-    final name = asset['name']?.toString() ?? '';
+    final name = asset['name']?.toString().toLowerCase() ?? '';
     final url = asset['browser_download_url']?.toString() ?? '';
-    if (name.toLowerCase().endsWith('.apk') && url.startsWith('https://')) {
-      return AppUpdate(
+    if (!name.endsWith('.apk') || !url.startsWith('https://')) continue;
+    final family = families.firstWhere(name.contains, orElse: () => '');
+    byFamily.putIfAbsent(
+      family,
+      () => AppUpdate(
         version: tag.replaceFirst(RegExp(r'^[vV]'), ''),
         apkUrl: url,
         sizeBytes: int.tryParse(asset['size']?.toString() ?? '') ?? 0,
         sha256: _sha256Of(asset['digest']),
-      );
-    }
+      ),
+    );
   }
-  return null;
+  for (final abi in abis) {
+    final own = byFamily[abi.toLowerCase()];
+    if (own != null) return own;
+  }
+  return byFamily[''];
 }
 
 /// `sha256:<64 hex>` as GitHub writes it, else null.
@@ -116,9 +136,23 @@ class AppUpdateService {
           receiveTimeout: const Duration(seconds: 10),
         ),
       );
-      return updateFromRelease(response.data, installedVersion);
+      return updateFromRelease(
+        response.data,
+        installedVersion,
+        abis: await _deviceAbis(),
+      );
     } catch (_) {
       return null;
+    }
+  }
+
+  /// The processor families this device runs, best first; empty when unknown.
+  static Future<List<String>> _deviceAbis() async {
+    if (!Platform.isAndroid) return const [];
+    try {
+      return (await DeviceInfoPlugin().androidInfo).supportedAbis;
+    } catch (_) {
+      return const [];
     }
   }
 

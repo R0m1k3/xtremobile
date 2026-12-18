@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'dart:async';
 import 'dart:io';
 import '../models/xtream_models.dart' as model;
+import 'package:xtremobile/core/utils/serial_queue.dart';
 import 'package:xtremobile/core/api/dns_resolver.dart';
 import 'package:xtremobile/core/models/playlist_config.dart';
 import 'xmltv_service.dart';
@@ -768,6 +769,11 @@ class XtreamServiceMobile {
   final ValueNotifier<int?> movieIndexProgress = ValueNotifier(null);
   final ValueNotifier<int?> seriesIndexProgress = ValueNotifier(null);
 
+  /// One index is downloaded and built at a time. The search over the whole
+  /// app asks for three at once (films and series are ~75 MB of JSON each):
+  /// side by side, they are more than a TV box has memory for.
+  final SerialQueue _indexQueue = SerialQueue();
+
   String _apiUrl(String action) =>
       Uri.parse('$_baseUrl/player_api.php').replace(
         queryParameters: {
@@ -788,10 +794,12 @@ class XtreamServiceMobile {
     final url = _apiUrl('get_vod_streams');
     final watch = Stopwatch()..start();
     if (_movieIndexLoading == null) movieIndexProgress.value = 0;
-    return _movieIndexLoading ??= indexMoviesInBackground(
-      url,
-      onProgress: (read) => movieIndexProgress.value = read,
-      cacheFile: _catalog?.fileFor('index_movies.gz').path,
+    return _movieIndexLoading ??= _indexQueue.add(
+      () => indexMoviesInBackground(
+        url,
+        onProgress: (read) => movieIndexProgress.value = read,
+        cacheFile: _catalog?.fileFor('index_movies.gz').path,
+      ),
     ).then((index) {
       _movieIndex = index;
       PerfLog.record(
@@ -818,9 +826,12 @@ class XtreamServiceMobile {
       return Future.value(cached);
     }
     final watch = Stopwatch()..start();
-    return _channelSearchIndexLoading ??= indexChannelsInBackground(
-      _apiUrl('get_live_streams'),
-      cacheFile: _catalog?.fileFor('index_channels.gz').path,
+    final url = _apiUrl('get_live_streams');
+    return _channelSearchIndexLoading ??= _indexQueue.add(
+      () => indexChannelsInBackground(
+        url,
+        cacheFile: _catalog?.fileFor('index_channels.gz').path,
+      ),
     ).then((index) {
       _channelSearchIndex = index;
       PerfLog.record(
@@ -861,10 +872,12 @@ class XtreamServiceMobile {
     final url = _apiUrl('get_series');
     final watch = Stopwatch()..start();
     if (_seriesIndexLoading == null) seriesIndexProgress.value = 0;
-    return _seriesIndexLoading ??= indexSeriesInBackground(
-      url,
-      onProgress: (read) => seriesIndexProgress.value = read,
-      cacheFile: _catalog?.fileFor('index_series.gz').path,
+    return _seriesIndexLoading ??= _indexQueue.add(
+      () => indexSeriesInBackground(
+        url,
+        onProgress: (read) => seriesIndexProgress.value = read,
+        cacheFile: _catalog?.fileFor('index_series.gz').path,
+      ),
     ).then((index) {
       _seriesIndex = index;
       PerfLog.record(
