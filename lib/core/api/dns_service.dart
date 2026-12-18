@@ -103,8 +103,7 @@ class UnifiedDnsService {
     HttpClient? client;
     try {
       client = HttpClient()
-        ..connectionTimeout = const Duration(seconds: 10)
-        ..badCertificateCallback = (cert, host, port) => true;
+        ..connectionTimeout = const Duration(seconds: 10);
 
       final request = await client.getUrl(Uri.parse(url));
       request.headers.add('accept', 'application/dns-json');

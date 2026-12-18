@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 /// A small web page this device serves on the Wi-Fi for a few minutes, to
 /// pass a backup to another device: nothing to install, it stops with the
@@ -10,7 +11,11 @@ import 'dart:io';
 ///   is what another XtremFlow fetches;
 /// * receiving: the page lets a phone's browser upload a backup file.
 class TransferServer {
-  TransferServer._(this._server, this.host);
+  TransferServer._(this._server, this.host, this.key);
+
+  /// Wrong keys accepted before the server refuses everything: the key has
+  /// only four digits, it must not be guessable by trying them all.
+  static const int maxWrongKeys = 5;
 
   static const int port = 8787;
   static const String fileName = 'xtremflow-sauvegarde.json';
@@ -23,27 +28,40 @@ class TransferServer {
   /// This device's address on the Wi-Fi (`192.168.1.34`).
   final String host;
 
-  String get url => 'http://$host:${_server.port}/';
+  /// Four random digits shown on this screen only: without them, another
+  /// device of the Wi-Fi gets nothing and can send nothing.
+  final String key;
 
-  /// What is typed on the other device: the last number of [host], and the
-  /// port when the usual one was taken (`34`, `34:41022`).
+  int _wrongKeys = 0;
+
+  String get url => 'http://$host:${_server.port}/?k=$key';
+
+  /// What is typed on the other device: the last number of [host] (and the
+  /// port when the usual one was taken), then the key (`34 4829`,
+  /// `34:41022 4829`).
   String get code {
     final last = host.split('.').last;
-    return _server.port == port ? last : '$last:${_server.port}';
+    return '${_server.port == port ? last : '$last:${_server.port}'} $key';
   }
 
-  /// Where [typed] points, on the network of [ownHost]: `34`, `34:41022`,
-  /// `192.168.1.34` or `192.168.1.34:41022`. Null when it is not an address.
-  static ({String host, int port})? target(String typed, String ownHost) {
+  /// Where [typed] points, on the network of [ownHost]: `34 4829`,
+  /// `344829`, `34:41022 4829` or `192.168.1.34 4829`; the last four digits
+  /// are the key. Null when it is not an address followed by a key.
+  static ({String host, int port, String key})? target(
+    String typed,
+    String ownHost,
+  ) {
     final text = typed.trim();
-    final m = RegExp(r'^((?:\d{1,3}\.){3})?(\d{1,3})(?::(\d{1,5}))?$')
-        .firstMatch(text);
+    final m = RegExp(
+      r'^((?:\d{1,3}\.){3})?(\d{1,3})(?::(\d{1,5}))?[\s-]*(\d{4})$',
+    ).firstMatch(text);
     if (m == null) return null;
     final prefix = m[1] ?? prefixOf(ownHost);
     if (prefix.isEmpty) return null;
     return (
       host: '$prefix${m[2]}',
       port: m[3] == null ? port : int.parse(m[3]!),
+      key: m[4]!,
     );
   }
 
@@ -68,7 +86,9 @@ class TransferServer {
         return null;
       }
     }
-    final transfer = TransferServer._(server, host);
+    final random = Random.secure();
+    final key = List.generate(4, (_) => random.nextInt(10)).join();
+    final transfer = TransferServer._(server, host, key);
     server.listen(
       (request) => transfer._handle(request, backup, onUpload, onSent),
       onError: (_) {},
@@ -87,7 +107,16 @@ class TransferServer {
     final response = request.response;
     try {
       final path = request.uri.path;
-      if (request.method == 'GET' && path == '/$fileName' && backup != null) {
+      if (_wrongKeys >= maxWrongKeys ||
+          request.uri.queryParameters['k'] != key) {
+        _wrongKeys++;
+        await request.drain<void>();
+        response.statusCode = HttpStatus.forbidden;
+        response.headers.contentType = ContentType.text;
+        response.write(
+          'Code manquant ou faux : scannez le QR code affiché sur l\'appareil.',
+        );
+      } else if (request.method == 'GET' && path == '/$fileName' && backup != null) {
         response.headers
           ..contentType = ContentType.json
           ..set('Content-Disposition', 'attachment; filename="$fileName"');
@@ -111,7 +140,7 @@ class TransferServer {
         );
       } else if (request.method == 'GET' && path == '/') {
         response.headers.contentType = ContentType.html;
-        response.write(_page(sending: backup != null));
+        response.write(_page(sending: backup != null, key: key));
       } else {
         response.statusCode = HttpStatus.notFound;
       }
@@ -159,12 +188,15 @@ class TransferServer {
       host.substring(0, host.lastIndexOf('.') + 1);
 
   /// The backup another device serves at [host], as text.
-  static Future<String> fetch(String host,
-      {int port = TransferServer.port}) async {
+  static Future<String> fetch(
+    String host, {
+    int port = TransferServer.port,
+    required String key,
+  }) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     try {
       final request =
-          await client.getUrl(Uri.parse('http://$host:$port/$fileName'));
+          await client.getUrl(Uri.parse('http://$host:$port/$fileName?k=$key'));
       final response =
           await request.close().timeout(const Duration(seconds: 10));
       if (response.statusCode != 200) {
@@ -182,12 +214,12 @@ class TransferServer {
     }
   }
 
-  static String _page({required bool sending}) {
+  static String _page({required bool sending, required String key}) {
     final body = sending
         ? '''
 <h1>Sauvegarde XtremFlow</h1>
 <p>Favoris, listes, reprises et réglages de cet appareil (sans les mots de passe).</p>
-<p><a class="btn" href="/$fileName" download>Télécharger le fichier</a></p>
+<p><a class="btn" href="/$fileName?k=$key" download>Télécharger le fichier</a></p>
 <p class="hint">Gardez-le : sur un autre appareil, Réglages → Recevoir, puis envoyez-lui ce fichier.</p>'''
         : '''
 <h1>Envoyer une sauvegarde</h1>
@@ -200,7 +232,7 @@ async function send(){
   const f=document.getElementById('f').files[0], r=document.getElementById('r');
   if(!f){r.textContent='Choisissez d\\'abord le fichier.';return;}
   r.textContent='Envoi…';
-  try{const x=await fetch('/upload',{method:'POST',body:await f.text()});
+  try{const x=await fetch('/upload?k=$key',{method:'POST',body:await f.text()});
     r.textContent=await x.text();}catch(e){r.textContent='Appareil injoignable.';}
 }
 </script>''';

@@ -21,7 +21,7 @@ class PlaylistConfig extends Equatable {
   @HiveField(3)
   final String username;
 
-  /// Xtream password (stored encrypted by Hive)
+  /// Xtream password (the box is AES-encrypted, see `HiveService`)
   @HiveField(4)
   final String password;
 
