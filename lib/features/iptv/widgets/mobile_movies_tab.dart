@@ -11,6 +11,7 @@ import 'package:xtremobile/mobile/widgets/tab_header_title.dart';
 import 'package:xtremobile/mobile/widgets/mobile_scaffold.dart';
 import 'package:xtremobile/core/utils/form_factor.dart';
 import 'package:xtremobile/core/utils/group_label.dart';
+import 'package:xtremobile/features/iptv/services/catalog_failure.dart';
 import 'package:xtremobile/features/iptv/services/catalog_search.dart';
 import 'package:xtremobile/core/models/playlist_config.dart';
 import 'package:xtremobile/mobile/providers/mobile_settings_providers.dart';
@@ -64,6 +65,12 @@ class _MobileMoviesTabState extends ConsumerState<MobileMoviesTab>
 
   // State
   bool _isLoading = false;
+
+  /// The groups were asked for once: an empty list now means something.
+  bool _groupsAsked = false;
+
+  /// Why the last list asked for did not come, null when it did.
+  CatalogFailure? _failure;
 
   @override
   void initState() {
@@ -190,6 +197,8 @@ class _MobileMoviesTabState extends ConsumerState<MobileMoviesTab>
             categories.map((c) => MapEntry(c.categoryId, c.categoryName)),
             (e) => e.value,
           );
+          _failure = service.failureOf('get_vod_categories');
+          _groupsAsked = true;
           _isLoading = false;
         });
       }
@@ -214,6 +223,7 @@ class _MobileMoviesTabState extends ConsumerState<MobileMoviesTab>
       if (mounted) {
         setState(() {
           _categoryMovies = movies;
+          _failure = service.failureOf('get_vod_streams', id);
           _isLoading = false;
         });
       }
@@ -520,13 +530,19 @@ class _MobileMoviesTabState extends ConsumerState<MobileMoviesTab>
                     ),
                   ),
 
-                if (groupSearch && itemCount == 0)
-                  const SliverToBoxAdapter(
+                if (!showingSearch &&
+                    !_isLoading &&
+                    _groupsAsked &&
+                    itemCount == 0)
+                  SliverToBoxAdapter(
                     child: CatalogSearchState(
                       searching: false,
                       failed: false,
                       done: true,
-                      emptyText: 'Aucun groupe trouvé',
+                      emptyText: showingCategories
+                          ? (_categories.isEmpty ? _failure?.message : null) ??
+                              'Aucun groupe trouvé'
+                          : _failure?.message ?? 'Aucun film trouvé',
                       unit: 'groupes',
                     ),
                   ),

@@ -16,6 +16,7 @@ import 'xmltv_service.dart';
 import 'package:xtremobile/core/models/vod_info.dart';
 import 'package:xtremobile/core/models/epg_programme.dart';
 import 'catalog_cache.dart';
+import 'catalog_failure.dart';
 import 'catalog_search.dart';
 import 'package:xtremobile/core/utils/perf_log.dart';
 
@@ -162,11 +163,23 @@ class XtreamServiceMobile {
     return items;
   }
 
+  /// Why the last request for this list failed; null when it was answered
+  /// (even by an empty list) or never made.
+  CatalogFailure? failureOf(String action, [String categoryId = '']) =>
+      _failures[_catalogKey(action, categoryId)];
+
+  final Map<String, CatalogFailure> _failures = {};
+
+  /// Same, for the subscription ([getAccountInfo]).
+  CatalogFailure? get accountFailure => _accountFailure;
+  CatalogFailure? _accountFailure;
+
   Future<List<dynamic>> _fetchList(
     String action,
     String categoryId,
     Duration timeout,
   ) async {
+    final key = _catalogKey(action, categoryId);
     try {
       final response = await _dio.get(
         '$_baseUrl/player_api.php',
@@ -179,11 +192,16 @@ class XtreamServiceMobile {
         options: Options(receiveTimeout: timeout, sendTimeout: timeout),
       );
       final data = response.data;
-      if (response.statusCode == 200 && data is List) return data;
+      if (response.statusCode == 200 && data is List) {
+        _failures.remove(key);
+        return data;
+      }
+      _failures[key] = CatalogFailure.ofResponse(response.statusCode, data);
       if (kDebugMode) {
         print('⚠️ $action: status ${response.statusCode}, ${data.runtimeType}');
       }
     } catch (e) {
+      _failures[key] = CatalogFailure.ofError(e);
       if (kDebugMode) print('❌ $action failed: $e');
     }
     return const [];
@@ -379,6 +397,8 @@ class XtreamServiceMobile {
     _catalog = CatalogCache(cacheDir, '$_baseUrl|$_username');
     _memory.clear();
     _stale.clear();
+    _failures.clear();
+    _accountFailure = null;
     _catalogLoading.clear();
     _ignoreDiskBefore.clear();
     unawaited(CatalogCache.prune(cacheDir));
@@ -1003,9 +1023,15 @@ class XtreamServiceMobile {
       );
       final data = response.data;
       if (data is Map && data['user_info'] is Map) {
-        return AccountInfo.fromJson(data['user_info'] as Map);
+        final info = data['user_info'] as Map;
+        if (info['auth']?.toString() != '0') {
+          _accountFailure = null;
+          return AccountInfo.fromJson(info);
+        }
       }
+      _accountFailure = CatalogFailure.ofResponse(response.statusCode, data);
     } catch (e) {
+      _accountFailure = CatalogFailure.ofError(e);
       if (kDebugMode) print('❌ account info failed: $e');
     }
     return null;

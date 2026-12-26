@@ -433,7 +433,12 @@ class _MobileSettingsTabState extends ConsumerState<MobileSettingsTab> {
           title: 'Abonnement',
           subtitle: account.when(
             data: (info) => info == null
-                ? 'Le fournisseur ne donne pas cette information'
+                ? ref
+                        .read(mobileXtreamServiceProvider(playlist!))
+                        .valueOrNull
+                        ?.accountFailure
+                        ?.message ??
+                    'Le fournisseur ne donne pas cette information'
                 : info.describe(),
             loading: () => 'Lecture…',
             error: (_, __) => 'Le fournisseur ne répond pas',
