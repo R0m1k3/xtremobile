@@ -360,6 +360,10 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
               favorites: _matching(split.favorites),
               others: _matching(split.others),
               total: categories.length,
+              emptyText: (all.isEmpty
+                      ? _failureOf('get_live_categories')
+                      : null) ??
+                  'Aucun groupe trouvé',
             );
             switch (layout) {
               case _Layout.tv:
@@ -374,6 +378,13 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
       ),
     );
   }
+
+  /// Why the provider gave no list, null when it did answer.
+  String? _failureOf(String action, [String categoryId = '']) => ref
+      .read(mobileXtreamServiceProvider(widget.playlist))
+      .valueOrNull
+      ?.failureOf(action, categoryId)
+      ?.message;
 
   /// At group level, the search filters groups by name and tag.
   List<model.Category> _matching(List<model.Category> items) {
@@ -416,9 +427,12 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
         if (shown.isEmpty) {
           return message(
             _Message(
-              _showFavoritesOnly
+              _showFavoritesOnly && channels.isNotEmpty
                   ? 'Aucune chaîne favorite dans ce groupe'
-                  : 'Aucune chaîne trouvée',
+                  : (channels.isEmpty
+                          ? _failureOf('get_live_streams', categoryId)
+                          : null) ??
+                      'Aucune chaîne trouvée',
             ),
           );
         }
@@ -580,7 +594,7 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
           top: groups.favorites.isEmpty ? 24 : 32,
         ),
         if (groups.others.isEmpty)
-          const SliverToBoxAdapter(child: _Message('Aucun groupe trouvé'))
+          SliverToBoxAdapter(child: _Message(groups.emptyText))
         else
           SliverPadding(
             padding: _tvPadding.copyWith(top: 12),
@@ -945,7 +959,7 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
               ),
             ),
           if (groups.others.isEmpty)
-            const SliverToBoxAdapter(child: _Message('Aucun groupe trouvé'))
+            SliverToBoxAdapter(child: _Message(groups.emptyText))
           else
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(4, 0, 4, 24),
@@ -1170,6 +1184,8 @@ class _MobileLiveTVTabState extends ConsumerState<MobileLiveTVTab>
                           ),
                         ),
                       for (final c in groups.others) row(c, favorite: false),
+                      if (groups.favorites.isEmpty && groups.others.isEmpty)
+                        _Message(groups.emptyText),
                     ],
                   ),
                 ),
@@ -1408,10 +1424,14 @@ class _GroupLists {
     required this.favorites,
     required this.others,
     required this.total,
+    required this.emptyText,
   });
   final List<model.Category> favorites;
   final List<model.Category> others;
   final int total;
+
+  /// What to say when there is no group: why the provider gave none.
+  final String emptyText;
 }
 
 class _Message extends StatelessWidget {
