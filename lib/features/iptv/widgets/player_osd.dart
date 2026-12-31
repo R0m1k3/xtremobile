@@ -1228,7 +1228,7 @@ class StatsPlate extends StatelessWidget {
                   Expanded(
                     child: Text(
                       rows[i].$2,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: value,
                     ),

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:xtremobile/features/iptv/services/live_decoder.dart';
 import 'package:xtremobile/features/iptv/services/northlive_service.dart';
 import 'package:xtremobile/core/models/iptv_models.dart' as model;
 import 'package:xtremobile/core/models/playlist_config.dart';
@@ -194,7 +195,7 @@ class ChannelPreviewState extends ConsumerState<ChannelPreview>
     mpv?.setProperty('network-timeout', '8');
     mpv?.setProperty('tls-verify', 'no');
     if (defaultTargetPlatform == TargetPlatform.android) {
-      mpv?.setProperty('hwdec', 'mediacodec');
+      mpv?.setProperty('hwdec', liveHwdec);
     }
     _subs
       ..add(
