@@ -34,11 +34,31 @@ void main() {
     }
   });
 
+  test('back in sync: every frame is shown again', () {
+    final guard = AvSyncGuard();
+    guard.sample(1.0);
+    expect(guard.sample(1.0), AvSyncAction.dropLateFrames);
+    expect(guard.sample(0.05), AvSyncAction.showAllFrames);
+    expect(guard.dropping, isFalse);
+    expect(guard.sample(0.05), AvSyncAction.none);
+  });
+
+  test('a gap that comes back keeps dropping, no back and forth', () {
+    final guard = AvSyncGuard();
+    guard.sample(1.0);
+    guard.sample(1.0);
+    expect(guard.sample(0.05), AvSyncAction.showAllFrames);
+    guard.sample(1.0);
+    expect(guard.sample(1.0), AvSyncAction.dropLateFrames);
+    expect(guard.sample(0.05), AvSyncAction.none);
+    expect(guard.dropping, isTrue);
+  });
+
   test('back in sync, then another channel: everything starts again', () {
     final guard = AvSyncGuard();
     guard.sample(1.0);
     expect(guard.sample(1.0), AvSyncAction.dropLateFrames);
-    expect(guard.sample(0.0), AvSyncAction.none);
+    expect(guard.sample(0.0), AvSyncAction.showAllFrames);
     guard.reset();
     expect(guard.dropping, isFalse);
     expect(guard.sample(1.0), AvSyncAction.none);

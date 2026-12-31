@@ -409,13 +409,14 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
       _resync = ref.read(mobileSettingsProvider).avSyncMode != 'legacy';
       if (_resync) {
         // The picture follows the sound's clock and the stream's own
-        // timestamps; a frame that comes too late is skipped. Nothing is
-        // sped up or slowed down. Without this, a picture that falls behind
-        // (heavy « RAW » channels, software decoding) never catches up and
-        // the gap with the sound keeps growing.
+        // timestamps: a late picture is shown at once and catches up by
+        // itself. No frame is skipped for being a little late ('vo' did, and
+        // at 50 or 60 frames/s « late » is 20 ms: « RAW » channels lost
+        // pictures on screen). Only a gap that lasts drops frames, see
+        // [_checkAvSync].
         (_player.platform as dynamic)?.setProperty('correct-pts', 'yes');
         (_player.platform as dynamic)?.setProperty('video-sync', 'audio');
-        (_player.platform as dynamic)?.setProperty('framedrop', 'vo');
+        (_player.platform as dynamic)?.setProperty('framedrop', 'no');
       } else {
         // « Ancien mode » (Réglages) : sound and picture each on their own
         // clock, timestamps ignored, no frame ever skipped — as up to 1.20.0.
@@ -1191,7 +1192,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
   /// Another channel: forget the gap of the previous one.
   void _resetAvSync() {
     if (_avSync.dropping) {
-      (_player.platform as dynamic)?.setProperty('framedrop', 'vo');
+      (_player.platform as dynamic)?.setProperty('framedrop', 'no');
     }
     _avSync.reset();
   }
@@ -1214,6 +1215,9 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
         debugPrint('MediaKitPlayer: A/V gap ${gap}s — dropping late frames');
         (_player.platform as dynamic)
             ?.setProperty('framedrop', 'decoder+vo');
+      case AvSyncAction.showAllFrames:
+        debugPrint('MediaKitPlayer: A/V back in sync — showing every frame');
+        (_player.platform as dynamic)?.setProperty('framedrop', 'no');
       case AvSyncAction.reload:
         debugPrint('MediaKitPlayer: A/V gap ${gap}s — reloading the stream');
         _lastPositionChangeTime = DateTime.now();
@@ -2980,6 +2984,7 @@ class _StatsOverlayWidgetState extends ConsumerState<StatsOverlayWidget> {
   String _buffer = '…';
   String _picture = '…';
   String _gap = '—';
+  String _skipped = '—';
 
   // Throttling updates
   Timer? _updateTimer;
@@ -3013,6 +3018,20 @@ class _StatsOverlayWidgetState extends ConsumerState<StatsOverlayWidget> {
         (await platform?.getProperty('avsync') as String?) ?? '',
       );
     } catch (_) {}
+    String skipped = '—';
+    try {
+      final platform = widget.player.platform as dynamic;
+      final late = int.tryParse(
+        (await platform?.getProperty('frame-drop-count') as String?) ?? '',
+      );
+      final undecoded = int.tryParse(
+        (await platform?.getProperty('decoder-frame-drop-count') as String?) ??
+            '',
+      );
+      if (late != null || undecoded != null) {
+        skipped = '${(late ?? 0) + (undecoded ?? 0)}';
+      }
+    } catch (_) {}
     if (!mounted) return;
 
     final codec = state.track.video.codec ?? state.track.video.decoder;
@@ -3041,9 +3060,11 @@ class _StatsOverlayWidgetState extends ConsumerState<StatsOverlayWidget> {
     if (decoder != _decoder ||
         buffer != _buffer ||
         picture != _picture ||
-        gap != _gap) {
+        gap != _gap ||
+        skipped != _skipped) {
       setState(() {
         _gap = gap;
+        _skipped = skipped;
         _decoder = decoder;
         _buffer = buffer;
         _picture = picture;
@@ -3068,6 +3089,7 @@ class _StatsOverlayWidgetState extends ConsumerState<StatsOverlayWidget> {
         ('Tampon', _buffer),
         ('Image', _picture),
         ('Écart son / image', _gap),
+        ('Images sautées', _skipped),
         ('Format', widget.formatLabel),
       ],
     );
