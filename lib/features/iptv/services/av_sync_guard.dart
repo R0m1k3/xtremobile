@@ -6,6 +6,9 @@ enum AvSyncAction {
   /// The picture stays late: let the decoder skip frames to catch up.
   dropLateFrames,
 
+  /// The picture caught up: every frame is shown again.
+  showAllFrames,
+
   /// Still far apart after that: open the stream again, once.
   reload,
 }
@@ -29,6 +32,7 @@ class AvSyncGuard {
   int _late = 0;
   int _severe = 0;
   bool _dropping = false;
+  bool _released = false;
   bool _reloaded = false;
 
   /// Whether the decoder was told to skip late frames on this channel.
@@ -42,6 +46,13 @@ class AvSyncGuard {
     if (apart < tolerated) {
       _late = 0;
       _severe = 0;
+      // Once per channel: a device that falls behind again is too slow for
+      // it, and going back and forth would be seen more than the skips.
+      if (_dropping && !_released) {
+        _dropping = false;
+        _released = true;
+        return AvSyncAction.showAllFrames;
+      }
       return AvSyncAction.none;
     }
     _late++;
@@ -68,6 +79,7 @@ class AvSyncGuard {
     _late = 0;
     _severe = 0;
     _dropping = false;
+    _released = false;
     _reloaded = false;
   }
 }
