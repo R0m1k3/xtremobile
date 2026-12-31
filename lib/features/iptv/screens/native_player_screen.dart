@@ -16,6 +16,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:xtremobile/core/models/iptv_models.dart' as model;
 import 'package:xtremobile/core/models/playlist_config.dart';
 import 'package:xtremobile/features/iptv/services/av_sync_guard.dart';
+import 'package:xtremobile/features/iptv/services/live_decoder.dart';
 import 'package:xtremobile/features/iptv/services/northlive_service.dart';
 import 'package:xtremobile/features/iptv/services/xtream_service_mobile.dart';
 import 'package:xtremobile/mobile/providers/library_providers.dart';
@@ -353,9 +354,6 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
 
     // Enable software decoding fallback if hardware fails (handled by mpv usually, but ensuring 'auto' helps)
     final decoderMode = ref.read(mobileSettingsProvider).decoderMode;
-    // [V5.2 Fix] Force native Android Hardware decoding (Hardware-to-Surface)
-    (_player.platform as dynamic)?.setProperty('hwdec', 'mediacodec');
-
     // Performance & Scaling Fixes for Android
     // 'opengl-pbo' removed to save VRAM on low-end devices preventing long-run crashes
     (_player.platform as dynamic)?.setProperty('video-unscaled', 'no');
@@ -403,7 +401,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
       (_player.platform as dynamic)?.setProperty('cache-unlink-files', 'yes');
 
       // --- Décodage hardware — Direct Surface ---
-      (_player.platform as dynamic)?.setProperty('hwdec', 'mediacodec');
+      (_player.platform as dynamic)?.setProperty('hwdec', liveHwdec);
 
       // --- Synchronisation A/V ---
       _resync = ref.read(mobileSettingsProvider).avSyncMode != 'legacy';
@@ -830,6 +828,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     // Kill the timers first: a watchdog firing mid-release would call
     // _loadStream() and restart the stream we are tearing down.
     _liveWatchdog?.cancel();
+    _decoderTimer?.cancel();
     _liveWatchdog = null;
     _epgTimer?.cancel();
     _tokenTimer?.cancel();
@@ -874,6 +873,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     _epgTimer?.cancel();
     _tokenTimer?.cancel();
     _liveWatchdog?.cancel();
+    _decoderTimer?.cancel();
     _channelListTimer?.cancel();
     _channelListScrollController.dispose();
     _zapTimer?.cancel();
@@ -1189,6 +1189,24 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
   bool _resync = false;
   final AvSyncGuard _avSync = AvSyncGuard();
 
+  final LiveDecoderGuard _decoderGuard = LiveDecoderGuard();
+  Timer? _decoderTimer;
+
+  /// Live channel decoded in software: asks the video chip once more.
+  Future<void> _checkDecoder() async {
+    if (!_isLive || !_isPlaying || _isReleased) return;
+    String current = '';
+    try {
+      final platform = _player.platform as dynamic;
+      current = (await platform?.getProperty('hwdec-current') as String?) ?? '';
+    } catch (_) {}
+    if (!mounted || _isReleased) return;
+    if (_decoderGuard.shouldRetry(current)) {
+      debugPrint('MediaKitPlayer: software decoding — hardware tried again');
+      (_player.platform as dynamic)?.setProperty('hwdec', liveHwdecRetry);
+    }
+  }
+
   /// Another channel: forget the gap of the previous one.
   void _resetAvSync() {
     if (_avSync.dropping) {
@@ -1250,6 +1268,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     _liveWatchdog = Timer.periodic(const Duration(seconds: 10), (_) {
       if (!mounted || _isReleased) return;
 
+      unawaited(_checkDecoder());
       unawaited(_checkAvSync());
 
       // Si le player joue et la position avance : tout va bien, reset
@@ -1400,19 +1419,22 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
 
       debugPrint('MediaKitPlayer: Loading stream: $streamUrl');
 
-      // [v23.0] Fix: Ne PAS overrider hwdec pour les streams live.
-      // initState a déjà configuré 'mediacodec' pour le live.
-      // Overrider ici avec mobileSettingsProvider.decoderMode annulerait ce réglage
-      // (si l'utilisateur a 'auto' dans les settings → retour à mediacodec-copy).
-      // Pour le VOD : on garde le fallback logiciel si nécessaire.
       if (widget.streamType != model.StreamType.live) {
         final hwdecValue = _useSoftwareDecoder
             ? 'no'
             : ref.read(mobileSettingsProvider).decoderMode;
         (_player.platform as dynamic)?.setProperty('hwdec', hwdecValue);
-      } else if (_useSoftwareDecoder) {
-        // Live fallback software uniquement si hardware a échoué
-        (_player.platform as dynamic)?.setProperty('hwdec', 'no');
+      } else {
+        // Never forced to software: the player falls back by itself, and an
+        // error while opening one channel (network, refused) must not slow
+        // down all the next ones.
+        (_player.platform as dynamic)?.setProperty('hwdec', liveHwdec);
+        _decoderGuard.reset();
+        _decoderTimer?.cancel();
+        _decoderTimer = Timer(
+          const Duration(seconds: 4),
+          () => unawaited(_checkDecoder()),
+        );
       }
 
       await _player.open(
@@ -3001,7 +3023,7 @@ class _StatsOverlayWidgetState extends ConsumerState<StatsOverlayWidget> {
 
   Future<void> _poll() async {
     final state = widget.player.state;
-    String hw = '', cache = '', fps = '';
+    String hw = '', cache = '', fps = '', format = '', pixels = '';
     try {
       final platform = widget.player.platform as dynamic;
       hw = (await platform?.getProperty('hwdec-current') as String?) ?? '';
@@ -3009,6 +3031,13 @@ class _StatsOverlayWidgetState extends ConsumerState<StatsOverlayWidget> {
           (await platform?.getProperty('demuxer-cache-duration') as String?) ??
               '';
       fps = (await platform?.getProperty('container-fps') as String?) ?? '';
+    } catch (_) {}
+    try {
+      final platform = widget.player.platform as dynamic;
+      format = (await platform?.getProperty('video-format') as String?) ?? '';
+      pixels =
+          (await platform?.getProperty('video-params/pixelformat') as String?) ??
+              '';
     } catch (_) {}
     // Its own try: the measure does not exist without sound or picture.
     double? avsync;
@@ -3034,7 +3063,9 @@ class _StatsOverlayWidgetState extends ConsumerState<StatsOverlayWidget> {
     } catch (_) {}
     if (!mounted) return;
 
-    final codec = state.track.video.codec ?? state.track.video.decoder;
+    final codec = format.isNotEmpty
+        ? [format, if (pixels.isNotEmpty) pixels].join(' · ')
+        : state.track.video.codec ?? state.track.video.decoder;
     final decoder = hw.isNotEmpty && hw != 'no'
         ? '$hw (matériel)'
         : codec == null || codec.isEmpty
