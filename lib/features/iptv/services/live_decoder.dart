@@ -1,30 +1,17 @@
-/// How live channels ask the device's video chip to decode.
+/// How live channels are decoded: by the device's video chip, or in software
+/// when the player cannot use it.
 ///
-/// `mediacodec` hands the picture straight to the screen's renderer, but only
-/// works when that renderer supports it and is ready. `mediacodec-copy` goes
-/// through memory and does not depend on it. The player tries them in order;
-/// with a single one, its failure meant software decoding, too slow for
-/// 1080p at 50 or 60 frames/s.
-const String liveHwdec = 'mediacodec,mediacodec-copy';
+/// Never `mediacodec-copy`, where the chip's pictures go through memory: on
+/// Amlogic chips (every Fire TV Cube) they come out green or scrambled, and
+/// on Fire TV sticks their lines can be shifted. The player takes them for
+/// good pictures, so it would never fall back by itself.
+const String liveHwdec = 'mediacodec';
 
-/// Second try, the sturdier one first. Its value must differ from
-/// [liveHwdec]: the player only starts its decoder again on a change.
-const String liveHwdecRetry = 'mediacodec-copy,mediacodec';
-
-/// Notices a live channel decoded in software and asks, once per channel, to
-/// try the video chip again: a stream joined in the middle often starts with
-/// a few damaged frames, enough for the player to give up on the chip.
-class LiveDecoderGuard {
-  bool _retried = false;
-
-  /// [current] is the player's `hwdec-current`: the method in use, `no` in
-  /// software, empty while nothing is decoded.
-  bool shouldRetry(String current) {
-    if (_retried || current != 'no') return false;
-    _retried = true;
-    return true;
-  }
-
-  /// Another channel, or the same one opened again.
-  void reset() => _retried = false;
-}
+/// How much of a live stream or a recording is read, at most, to find out
+/// what it holds.
+///
+/// Both are joined in the middle, and the size of the picture only comes with
+/// the next keyframe, every 2 s on most channels: 5.5 MB on a « RAW » one at
+/// 22 Mbit/s. With less, the video chip is opened without knowing the size
+/// and can refuse the channel. An ordinary channel stops long before.
+const String liveProbe = 'analyzeduration=3000000,probesize=6000000';

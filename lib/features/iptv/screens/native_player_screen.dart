@@ -486,9 +486,12 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     // sont identifiées, donc les relever ne ralentit pas les flux sains.
     // 1MB/2s ratait la piste audio (AAC-LATM déclaré tard) sur certaines
     // chaînes ⇒ pas de son. 2MB/3s les récupère sans pénaliser le zapping.
+    // Direct et replay, pris en cours de route : voir [liveProbe].
     (_player.platform as dynamic)?.setProperty(
       'demuxer-lavf-o',
-      'analyzeduration=3000000,probesize=2000000',
+      _isLive || widget.replayUrl != null
+          ? liveProbe
+          : 'analyzeduration=3000000,probesize=2000000',
     );
 
     // --- Décodeur lavc : threads libres, sans fast-mode (qualité prioritaire) ---
@@ -828,7 +831,6 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     // Kill the timers first: a watchdog firing mid-release would call
     // _loadStream() and restart the stream we are tearing down.
     _liveWatchdog?.cancel();
-    _decoderTimer?.cancel();
     _liveWatchdog = null;
     _epgTimer?.cancel();
     _tokenTimer?.cancel();
@@ -873,7 +875,6 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     _epgTimer?.cancel();
     _tokenTimer?.cancel();
     _liveWatchdog?.cancel();
-    _decoderTimer?.cancel();
     _channelListTimer?.cancel();
     _channelListScrollController.dispose();
     _zapTimer?.cancel();
@@ -1189,24 +1190,6 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
   bool _resync = false;
   final AvSyncGuard _avSync = AvSyncGuard();
 
-  final LiveDecoderGuard _decoderGuard = LiveDecoderGuard();
-  Timer? _decoderTimer;
-
-  /// Live channel decoded in software: asks the video chip once more.
-  Future<void> _checkDecoder() async {
-    if (!_isLive || !_isPlaying || _isReleased) return;
-    String current = '';
-    try {
-      final platform = _player.platform as dynamic;
-      current = (await platform?.getProperty('hwdec-current') as String?) ?? '';
-    } catch (_) {}
-    if (!mounted || _isReleased) return;
-    if (_decoderGuard.shouldRetry(current)) {
-      debugPrint('MediaKitPlayer: software decoding — hardware tried again');
-      (_player.platform as dynamic)?.setProperty('hwdec', liveHwdecRetry);
-    }
-  }
-
   /// Another channel: forget the gap of the previous one.
   void _resetAvSync() {
     if (_avSync.dropping) {
@@ -1268,7 +1251,6 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     _liveWatchdog = Timer.periodic(const Duration(seconds: 10), (_) {
       if (!mounted || _isReleased) return;
 
-      unawaited(_checkDecoder());
       unawaited(_checkAvSync());
 
       // Si le player joue et la position avance : tout va bien, reset
@@ -1429,12 +1411,6 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
         // error while opening one channel (network, refused) must not slow
         // down all the next ones.
         (_player.platform as dynamic)?.setProperty('hwdec', liveHwdec);
-        _decoderGuard.reset();
-        _decoderTimer?.cancel();
-        _decoderTimer = Timer(
-          const Duration(seconds: 4),
-          () => unawaited(_checkDecoder()),
-        );
       }
 
       await _player.open(
