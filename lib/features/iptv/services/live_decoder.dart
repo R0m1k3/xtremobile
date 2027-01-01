@@ -15,3 +15,15 @@ const String liveHwdec = 'mediacodec';
 /// 22 Mbit/s. With less, the video chip is opened without knowing the size
 /// and can refuse the channel. An ordinary channel stops long before.
 const String liveProbe = 'analyzeduration=3000000,probesize=6000000';
+
+/// Only video errors belong in the technical details. A stream address can
+/// contain the account in its path, even when it has no query string.
+String? decoderError(String prefix, String text) {
+  if (!const {'vd', 'vo', 'vf', 'ffmpeg/video'}.contains(prefix) &&
+      !prefix.startsWith('vo/') && !prefix.startsWith('vf/')) {
+    return null;
+  }
+  final line = text.trim().replaceAll(RegExp(r'\s+'), ' ');
+  if (line.isEmpty) return null;
+  return line.replaceAll(RegExp(r'\S*://\S+'), '…');
+}

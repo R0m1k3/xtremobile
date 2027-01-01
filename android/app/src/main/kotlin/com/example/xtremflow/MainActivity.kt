@@ -1,11 +1,16 @@
 package com.example.xtremflow
 
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.TransparencyMode
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -14,8 +19,38 @@ import java.io.File
 class UpdateFileProvider : FileProvider()
 
 class MainActivity : FlutterActivity() {
+    /** Same test as `FormFactors.isTvFeatureSet` on the Dart side. */
+    private val isTv by lazy {
+        listOf(
+            "android.software.leanback",
+            "android.software.leanback_only",
+            "amazon.hardware.fire_tv",
+        ).any(packageManager::hasSystemFeature)
+    }
+
+    /**
+     * TV: the Flutter view lets what is under it show through where nothing is
+     * drawn, the place left for [VideoLayer]. Every other page paints its own
+     * background.
+     */
+    override fun getTransparencyMode(): TransparencyMode =
+        if (isTv) TransparencyMode.transparent else super.getTransparencyMode()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (!isTv) return
+        // Behind the Flutter view, now in sight: black, not the theme's white,
+        // and without the veil Android draws over the view that has the focus.
+        window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            findViewById<View>(FLUTTER_VIEW_ID)?.defaultFocusHighlightEnabled = false
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        if (isTv) VideoLayer(this, flutterEngine.dartExecutor.binaryMessenger)
 
         // Opens an address in whatever app the device has for it (a film's
         // trailer in YouTube, else the browser).

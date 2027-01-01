@@ -63,6 +63,9 @@ void main() {
     final settings = await Hive.openBox<dynamic>(BackupService.settingsBox);
     await settings.put('updateLaterVersion', '9.9.9');
     await settings.put('showClock', false);
+    await settings.put('nativeLiveVideo', false);
+    final backup = await BackupService.build([]);
+    expect(jsonEncode(backup), isNot(contains('nativeLiveVideo')));
 
     final sent = {
       'app': 'xtremflow',
@@ -72,7 +75,11 @@ void main() {
         {'id': 'GONE', 'name': 'Old', 'dns': 'http://old', 'username': 'o'},
       ],
       'boxes': {
-        'mobile_settings': {'showClock': true, 'updateLaterVersion': '1.0.0'},
+        'mobile_settings': {
+          'showClock': true,
+          'updateLaterVersion': '1.0.0',
+          'nativeLiveVideo': true,
+        },
         'mobile_favorites': {
           'favorites': ['1', '2']
         },
@@ -114,6 +121,7 @@ void main() {
 
     expect((favorites.get('favorites') as List).toSet(), {'1', '2'});
     expect(settings.get('showClock'), isTrue);
+    expect(settings.get('nativeLiveVideo'), isFalse);
     expect(settings.get('updateLaterVersion'), '9.9.9');
     final groups = await Hive.openBox<dynamic>(BackupService.groupsBox);
     expect(groups.get('live'), ['L:10']);
