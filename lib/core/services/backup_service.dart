@@ -30,6 +30,7 @@ abstract final class BackupService {
   /// Settings that belong to this device only.
   static const Set<String> _deviceOnly = {
     'updateLaterVersion',
+    'nativeLiveVideo',
     // NorthLive is unlocked with its code on each device.
     'northliveEnabled',
   };

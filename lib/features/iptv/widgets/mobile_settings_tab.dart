@@ -12,6 +12,7 @@ import 'package:xtremobile/core/utils/form_factor.dart';
 import 'package:xtremobile/core/models/playlist_config.dart';
 import 'package:xtremobile/core/services/app_update_service.dart';
 import 'package:xtremobile/features/iptv/widgets/app_update_dialog.dart';
+import 'package:xtremobile/features/iptv/services/video_layer.dart';
 import 'package:xtremobile/core/utils/perf_log.dart';
 import 'package:xtremobile/core/theme/app_decorations.dart';
 import 'package:xtremobile/core/theme/app_theme.dart';
@@ -186,6 +187,19 @@ class _MobileSettingsTabState extends ConsumerState<MobileSettingsTab> {
                   .setBufferDuration(buffers[nextIndex]);
             },
           ),
+
+          if (VideoLayer.supported)
+            _buildSettingItem(
+              icon: Icons.live_tv,
+              title: 'Affichage du direct',
+              subtitle: settings.nativeLiveVideo
+                  ? 'La puce vidéo affiche les chaînes en plein écran. En cas d’écran noir, passez en mode classique.'
+                  : 'Pour les chaînes RAW qui saccadent, essayez le mode natif.',
+              value: settings.nativeLiveVideo ? 'Natif' : 'Classique',
+              onTap: () => ref
+                  .read(mobileSettingsProvider.notifier)
+                  .setNativeLiveVideo(!settings.nativeLiveVideo),
+            ),
 
           _buildSettingItem(
             icon: Icons.sync,

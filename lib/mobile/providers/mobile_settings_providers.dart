@@ -31,6 +31,9 @@ class MobileSettings {
   /// behaviour up to 1.20.0 (each on its own clock).
   final String avSyncMode;
 
+  /// Use the Android TV surface for full-screen live channels.
+  final bool nativeLiveVideo;
+
   /// NorthLive is hidden until the access code is typed in the settings.
   final bool northliveEnabled;
 
@@ -49,6 +52,7 @@ class MobileSettings {
     this.xmltvUrl = '',
     this.useCommunityEpg = true,
     this.avSyncMode = 'auto',
+    this.nativeLiveVideo = true,
     this.northliveEnabled = false,
   });
 
@@ -67,6 +71,7 @@ class MobileSettings {
     String? xmltvUrl,
     bool? useCommunityEpg,
     String? avSyncMode,
+    bool? nativeLiveVideo,
     bool? northliveEnabled,
   }) {
     return MobileSettings(
@@ -84,6 +89,7 @@ class MobileSettings {
       xmltvUrl: xmltvUrl ?? this.xmltvUrl,
       useCommunityEpg: useCommunityEpg ?? this.useCommunityEpg,
       avSyncMode: avSyncMode ?? this.avSyncMode,
+      nativeLiveVideo: nativeLiveVideo ?? this.nativeLiveVideo,
       northliveEnabled: northliveEnabled ?? this.northliveEnabled,
     );
   }
@@ -169,6 +175,8 @@ class MobileSettingsNotifier extends StateNotifier<MobileSettings> {
       useCommunityEpg: useCommunityEpg ?? true,
       avSyncMode: _box?.get('avSyncMode', defaultValue: 'auto') as String? ??
           'auto',
+      nativeLiveVideo:
+          _box?.get('nativeLiveVideo', defaultValue: true) as bool? ?? true,
       northliveEnabled:
           _box?.get(northliveKey, defaultValue: false) as bool? ?? false,
     );
@@ -228,6 +236,11 @@ class MobileSettingsNotifier extends StateNotifier<MobileSettings> {
   void toggleCommunityEpg(bool value) {
     state = state.copyWith(useCommunityEpg: value);
     _box?.put('useCommunityEpg', value);
+  }
+
+  void setNativeLiveVideo(bool value) {
+    state = state.copyWith(nativeLiveVideo: value);
+    _box?.put('nativeLiveVideo', value);
   }
 
   void setAvSyncMode(String mode) {

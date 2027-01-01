@@ -17,6 +17,10 @@ import 'package:xtremobile/core/models/iptv_models.dart' as model;
 import 'package:xtremobile/core/models/playlist_config.dart';
 import 'package:xtremobile/features/iptv/services/av_sync_guard.dart';
 import 'package:xtremobile/features/iptv/services/live_decoder.dart';
+import 'package:xtremobile/features/iptv/services/live_output_guard.dart';
+import 'package:xtremobile/features/iptv/services/live_picture_monitor.dart';
+import 'package:xtremobile/features/iptv/services/video_layer.dart';
+import 'package:xtremobile/features/iptv/widgets/video_layer_view.dart';
 import 'package:xtremobile/features/iptv/services/northlive_service.dart';
 import 'package:xtremobile/features/iptv/services/xtream_service_mobile.dart';
 import 'package:xtremobile/mobile/providers/library_providers.dart';
@@ -106,7 +110,11 @@ enum _Osd {
 class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     with WidgetsBindingObserver {
   late final Player _player;
-  late final VideoController _controller;
+  VideoController? _controller;
+  VideoLayer? _layer;
+  LivePictureMonitor? _pictureMonitor;
+  String? _decoderError;
+  int _loadId = 0;
 
   /// Player screens alive. A screen replacing another one (next episode,
   /// deinterlace) starts before the old one is disposed: the wakelock is only
@@ -342,15 +350,13 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
       if (mounted) _noteInLibrary();
     });
 
-    // Initialize media_kit player with potential software decoding fallback
-    // 'hwdec': 'auto' tries hardware first, then software.
-    // 'vo': 'gpu' is standard.
-    const config = PlayerConfiguration(
-      vo: 'gpu',
-      // msgLevel removed as it might be deprecated or invalid
+    // A native TV output must have its surface before mpv opens a video
+    // track. Keep the existing texture path for touch, VOD and web relays.
+    final native = _isLive && !widget.northlive && VideoLayer.supported &&
+        ref.read(mobileSettingsProvider).nativeLiveVideo;
+    _player = Player(
+      configuration: PlayerConfiguration(vo: native ? 'null' : 'gpu'),
     );
-    // Create the player instance
-    _player = Player(configuration: config);
 
     // Enable software decoding fallback if hardware fails (handled by mpv usually, but ensuring 'auto' helps)
     final decoderMode = ref.read(mobileSettingsProvider).decoderMode;
@@ -517,7 +523,34 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
 
     debugPrint('MediaKitPlayer: Combined Live/VOD configuration applied');
 
-    _controller = VideoController(_player);
+    if (native) {
+      final engine = _player.platform as dynamic;
+      _layer = VideoLayer((name, value) async {
+        await engine.setProperty(name, value);
+      });
+      _pictureMonitor = LivePictureMonitor(
+        guard: ref.read(liveOutputGuardProvider),
+        read: (name) async => await engine.getProperty(name) as String,
+        ready: () => !_isReleased && (_layer?.ready ?? false),
+        hasVideo: () => _player.state.tracks.video.any(
+          (t) => t.id != 'no' && t.id != 'auto' &&
+              t.albumart != true && t.image != true,
+        ),
+        onFailure: (action) {
+          if (!mounted || _isReleased) return;
+          debugPrint('MediaKitPlayer: native video failure: $action');
+          unawaited(_loadStream());
+        },
+      );
+      _playerSubscriptions.add(
+        _player.stream.log.listen((entry) {
+          if (entry.level != 'error' && entry.level != 'fatal') return;
+          _decoderError ??= decoderError(entry.prefix, entry.text);
+        }),
+      );
+    } else {
+      _controller = VideoController(_player);
+    }
 
     // Listen to player state
     _playerSubscriptions.add(
@@ -832,6 +865,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     // _loadStream() and restart the stream we are tearing down.
     _liveWatchdog?.cancel();
     _liveWatchdog = null;
+    _pictureMonitor?.cancel();
     _epgTimer?.cancel();
     _tokenTimer?.cancel();
     _epgTimer = null;
@@ -846,6 +880,16 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     }
 
     _player.stop();
+  }
+
+  Future<void> _disposePlayer() async {
+    try {
+      await _player.stop();
+    } finally {
+      // mpv must let go of the JNI reference before Android deletes it.
+      await _layer?.close();
+      await _player.dispose();
+    }
   }
 
   @override
@@ -890,9 +934,9 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     }
     _playerSubscriptions.clear();
 
-    // Stop playback first to prevent audio continuing in background
-    _player.stop();
-    _player.dispose();
+    _isReleased = true;
+    _pictureMonitor?.cancel();
+    unawaited(_disposePlayer());
     _xtreamService?.dispose();
 
     // [P1-3 FIX] Dispose all focus nodes ONCE (was being disposed twice, causing crash)
@@ -1192,6 +1236,12 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
 
   /// Another channel: forget the gap of the previous one.
   void _resetAvSync() {
+    // The title changes before the debounced stream request. Ignore any
+    // outstanding check of the previous picture right away.
+    _loadId++;
+    _pictureMonitor?.cancel();
+    _liveWatchdog?.cancel();
+    _decoderError = null;
     if (_avSync.dropping) {
       (_player.platform as dynamic)?.setProperty('framedrop', 'no');
     }
@@ -1201,6 +1251,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
   /// Reads the player's own measure of the gap and acts when it lasts.
   Future<void> _checkAvSync() async {
     if (!_resync || !_isPlaying) return;
+    final load = _loadId;
     double? gap;
     try {
       final platform = _player.platform as dynamic;
@@ -1208,7 +1259,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
         (await platform?.getProperty('avsync') as String?) ?? '',
       );
     } catch (_) {}
-    if (!mounted || _isReleased) return;
+    if (!mounted || _isReleased || load != _loadId) return;
     switch (_avSync.sample(gap)) {
       case AvSyncAction.none:
         break;
@@ -1319,14 +1370,36 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
   String get _currentStreamId =>
       _hasChannels ? widget.channels![_currentIndex].streamId : widget.streamId;
 
-  // ... (existing initState)
+  /// No second controller while the native layer owns the video output.
+  /// If Android cannot create a surface, switch back to the usual controller
+  /// for this screen only, before opening the stream.
+  Future<void> _prepareLiveVideo(String streamId, int load) async {
+    final layer = _layer;
+    if (layer != null) {
+      final guard = _pictureMonitor!.guard;
+      guard.start('${widget.playlist.id}:$streamId');
+      final ready = await layer.prepare(guard.output, stop: _player.stop);
+      if (ready || !_currentLoad(load)) return;
+      await layer.close();
+      if (!_currentLoad(load)) return;
+      setState(() {
+        _layer = null;
+        _pictureMonitor = null;
+        _controller = VideoController(_player);
+      });
+    }
+    await (_player.platform as dynamic)?.setProperty('hwdec', liveHwdec);
+  }
+
+  bool _currentLoad(int load) => mounted && !_isReleased && load == _loadId;
 
   Future<void> _loadStream({Duration? startAt}) async {
+    if (_xtreamService == null && !widget.northlive) return;
+    if (_isReleased || !mounted) return;
+    final load = ++_loadId;
+    _pictureMonitor?.cancel();
+    _liveWatchdog?.cancel();
     try {
-      if (_xtreamService == null && !widget.northlive) return;
-      // The app went to background while a (re)load was queued — do not bring
-      // the stream back up behind the user.
-      if (_isReleased || !mounted) return;
       _zapTimer?.cancel();
 
       setState(() {
@@ -1342,7 +1415,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
       // [V5.2 Fix] Absolute fail-safe Loading Timeout (5 seconds)
       // This ensures even if metadata/width is never reached, the UI opens
       Future.delayed(const Duration(seconds: 5), () {
-        if (mounted && _isLoading) {
+        if (_currentLoad(load) && _isLoading) {
           debugPrint(
             'MediaKitPlayer: Loading Timeout reached, forcing Visibility',
           );
@@ -1372,7 +1445,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
         final server = await ref
             .read(northliveCatalogProvider.notifier)
             .play(currentStreamId, serverIndex: _northliveServer);
-        if (!mounted || _isReleased || currentStreamId != _currentStreamId) {
+        if (!_currentLoad(load) || currentStreamId != _currentStreamId) {
           return;
         }
         if (server == null) {
@@ -1399,24 +1472,22 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
         );
       }
 
-      debugPrint('MediaKitPlayer: Loading stream: $streamUrl');
-
       if (widget.streamType != model.StreamType.live) {
         final hwdecValue = _useSoftwareDecoder
             ? 'no'
             : ref.read(mobileSettingsProvider).decoderMode;
         (_player.platform as dynamic)?.setProperty('hwdec', hwdecValue);
       } else {
-        // Never forced to software: the player falls back by itself, and an
-        // error while opening one channel (network, refused) must not slow
-        // down all the next ones.
-        (_player.platform as dynamic)?.setProperty('hwdec', liveHwdec);
+        await _prepareLiveVideo(currentStreamId, load);
+        if (!_currentLoad(load)) return;
       }
 
       await _player.open(
         Media(streamUrl, httpHeaders: httpHeaders),
         play: true,
       );
+      if (!_currentLoad(load)) return;
+      _pictureMonitor?.watch();
 
       setState(() {
         // [TiviMate] For live: DON'T hide loading here — let the 'playing' / 'width'
@@ -1465,6 +1536,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
         }
       }
     } catch (e) {
+      if (!_currentLoad(load)) return;
       debugPrint('MediaKitPlayer error: $e');
 
       // Automatic Retry with Software Decoding if it fails the first time
@@ -1476,7 +1548,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
         });
         // Delay slightly to let player reset state if needed
         await Future.delayed(const Duration(milliseconds: 500));
-        _loadStream(); // Recursive retry
+        if (_currentLoad(load)) _loadStream();
         return;
       }
 
@@ -2215,8 +2287,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
     return Theme(
       data: ThemeData.dark(),
       child: Scaffold(
-        backgroundColor:
-            Colors.black, // [V5.2 Fix] Enforce black background globally
+        backgroundColor: _layer == null ? Colors.black : Colors.transparent,
         body: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () {
@@ -2242,13 +2313,23 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
             children: [
               // The video stays, even on error: the last picture remains
               // under the error plate.
-              Center(
-                child: Video(
-                  controller: _controller,
-                  controls: NoVideoControls, // We use our own custom controls
+              if (_layer != null)
+                VideoLayerView(
+                  layer: _layer!,
+                  pictures: _player.stream.videoParams,
+                  initialPicture: _player.state.videoParams,
+                  subtitles: _player.stream.subtitle,
+                  initialSubtitles: _player.state.subtitle,
                   fit: _getBoxFit(aspectMode),
+                )
+              else
+                Center(
+                  child: Video(
+                    controller: _controller!,
+                    controls: NoVideoControls,
+                    fit: _getBoxFit(aspectMode),
+                  ),
                 ),
-              ),
 
               // First load: nothing to show yet.
               if (_isLoading && _errorMessage == null)
@@ -2270,6 +2351,7 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
                 child: StatsOverlayWidget(
                   player: _player,
                   formatLabel: _formatLabel(aspectMode),
+                  decoderIssue: _layer == null ? null : () => _decoderError,
                 ),
               ),
 
@@ -2967,10 +3049,12 @@ class _NativePlayerScreenState extends ConsumerState<NativePlayerScreen>
 class StatsOverlayWidget extends ConsumerStatefulWidget {
   final Player player;
   final String formatLabel;
+  final String? Function()? decoderIssue;
   const StatsOverlayWidget({
     super.key,
     required this.player,
     required this.formatLabel,
+    this.decoderIssue,
   });
 
   @override
@@ -2983,6 +3067,7 @@ class _StatsOverlayWidgetState extends ConsumerState<StatsOverlayWidget> {
   String _picture = '…';
   String _gap = '—';
   String _skipped = '—';
+  String? _issue;
 
   // Throttling updates
   Timer? _updateTimer;
@@ -3042,8 +3127,10 @@ class _StatsOverlayWidgetState extends ConsumerState<StatsOverlayWidget> {
     final codec = format.isNotEmpty
         ? [format, if (pixels.isNotEmpty) pixels].join(' · ')
         : state.track.video.codec ?? state.track.video.decoder;
+    final native = widget.decoderIssue != null;
+    final issue = widget.decoderIssue?.call();
     final decoder = hw.isNotEmpty && hw != 'no'
-        ? '$hw (matériel)'
+        ? (native ? '$hw (natif)' : '$hw (matériel)')
         : codec == null || codec.isEmpty
             ? 'logiciel'
             : 'logiciel · $codec';
@@ -3065,6 +3152,7 @@ class _StatsOverlayWidgetState extends ConsumerState<StatsOverlayWidget> {
     final gap = avsync == null ? '—' : '${(avsync * 1000).round()} ms';
 
     if (decoder != _decoder ||
+        issue != _issue ||
         buffer != _buffer ||
         picture != _picture ||
         gap != _gap ||
@@ -3073,6 +3161,7 @@ class _StatsOverlayWidgetState extends ConsumerState<StatsOverlayWidget> {
         _gap = gap;
         _skipped = skipped;
         _decoder = decoder;
+        _issue = issue;
         _buffer = buffer;
         _picture = picture;
       });
@@ -3093,6 +3182,7 @@ class _StatsOverlayWidgetState extends ConsumerState<StatsOverlayWidget> {
     return StatsPlate(
       rows: [
         ('Décodeur', _decoder),
+        if (_issue != null) ('Erreur vidéo', _issue!),
         ('Tampon', _buffer),
         ('Image', _picture),
         ('Écart son / image', _gap),
